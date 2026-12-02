@@ -86,6 +86,18 @@ export function cycloid(W: number, H: number, n = 3000, phiMax?: number) {
   return { path, r, phiE };
 }
 
+/** 변형 사이클로이드: 양 끝(A, B)은 그대로 두고 가운데를 법선 방향으로 ε · sin²(πu) 만큼 밀어 낸 곡선
+ *  ε > 0 이면 얕게(직선 쪽으로), ε < 0 이면 깊게. ε = 0 이 사이클로이드 → T(ε) 는 ε = 0 에서 가장 작다 */
+export function bentCycloid(W: number, H: number, eps: number, n = 3000) {
+  const phiE = solvePhi(W / H), r = H / (1 - Math.cos(phiE));
+  return makePath(sample(n, u => {
+    const p = phiE * u, x = r * (p - Math.sin(p)), y = -r * (1 - Math.cos(p));
+    const tx = 1 - Math.cos(p), ty = -Math.sin(p), L = Math.hypot(tx, ty) || 1;
+    const k = eps * Math.sin(Math.PI * u) ** 2;              // 양 끝에서 2차로 0 → 출발 방향이 매끄럽게 바뀐다
+    return { x: x - (ty / L) * k, y: y + (tx / L) * k };
+  }));
+}
+
 /** 반지름 r 인 사이클로이드 φ ∈ [0, φ1] */
 export function cycloidR(r: number, phi1: number, n = 3000) {
   return makePath(sample(n, u => { const p = phi1 * u; return { x: r * (p - Math.sin(p)), y: -r * (1 - Math.cos(p)) }; }));
