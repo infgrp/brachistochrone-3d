@@ -1,0 +1,316 @@
+/* 네 가지 실험 장면: 곡선(레일) · 표지 · 읽은 값 · 그래프 · 설명 */
+import * as P from "./physics";
+
+export type Params = Record<string, number | boolean>;
+export type Ctl =
+  | { kind: "slider"; key: string; label: string; min: number; max: number; step: number; fmt: (v: number) => string; note?: string }
+  | { kind: "check"; key: string; label: string; color?: string };
+
+export interface LaneDef { key: string; name: string; color: string; path: P.Path; s0?: number; tag?: boolean; loop?: boolean }
+export interface RunInfo { lane: LaneDef; run: P.Run; dev: number }
+export interface Mark { text: string; x: number; y: number; cls?: string }
+
+/** 장면이 3차원 덧붙이기(구름원 등)를 만들 때 쓰는 도구 */
+export interface Kit {
+  line(pts: P.V2[], color: string, o?: { r?: number; alpha?: number; glow?: boolean; z?: number }): unknown;
+  wheel(r: number, color: string): { set(x: number, y: number, rot: number): void; show(v: boolean): void };
+  dot(x: number, y: number, color: string, size?: number): { set(x: number, y: number): void };
+}
+
+export interface Built {
+  lanes: LaneDef[];
+  ring?: boolean;            // 갈릴레이 원(같은 시각에 모든 공이 놓이는 원)
+  forceSpread?: boolean;
+  tEnd: number;
+  extras?(k: Kit, g: number): ((t: number) => void) | void;
+  readouts(t: number, r: RunInfo[], g: number): [string, string, string?][];
+  graph(c: CanvasRenderingContext2D, w: number, h: number, t: number, r: RunInfo[], g: number): void;
+  marks: Mark[];
+  note: string;
+}
+
+export interface SceneDef {
+  id: string; icon: string; tab: string; title: string; sub: string; chain: string[];
+  params: Params; controls: Ctl[]; explain: string;
+  build(p: Params, g: number): Built;
+}
+
+const f3 = (v: number) => v.toFixed(3);
+const PI = Math.PI;
+
+/* ── 그래프 도움 ── */
+function axes(c: CanvasRenderingContext2D, w: number, h: number) {
+  c.clearRect(0, 0, w, h);
+  c.font = "12px system-ui, sans-serif"; c.textBaseline = "middle";
+  return { L: 44, R: w - 12, T: 14, B: h - 26 };
+}
+function timeBars(c: CanvasRenderingContext2D, w: number, h: number, t: number, r: RunInfo[], sorted: boolean) {
+  const A = axes(c, w, h);
+  const items = r.filter(x => x.run.arrive !== null);
+  if (!items.length) return;
+  const order = sorted ? [...items].sort((a, b) => a.run.arrive! - b.run.arrive!) : items;
+  const tMax = Math.max(...items.map(x => x.run.arrive!)) * 1.12;
+  const bh = Math.min(26, (A.B - A.T) / order.length - 4);
+  const best = Math.min(...items.map(x => x.run.arrive!));
+  c.strokeStyle = "rgba(255,255,255,.15)"; c.fillStyle = "rgba(220,240,255,.6)"; c.textAlign = "center";
+  for (let s = 0; s <= tMax; s += tMax > 3 ? 1 : tMax > 1.2 ? 0.5 : 0.2) {
+    const x = A.L + (s / tMax) * (A.R - A.L);
+    c.beginPath(); c.moveTo(x, A.T); c.lineTo(x, A.B); c.stroke(); c.fillText(s.toFixed(1) + " s", x, A.B + 13);
+  }
+  order.forEach((x, i) => {
+    const y = A.T + i * (bh + 4), done = t >= x.run.arrive!;
+    const tt = Math.min(t, x.run.arrive!);
+    c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(A.L, y, A.R - A.L, bh);
+    c.fillStyle = x.lane.color; c.globalAlpha = done ? 1 : 0.65;
+    c.fillRect(A.L, y, (tt / tMax) * (A.R - A.L), bh); c.globalAlpha = 1;
+    c.textAlign = "right"; c.fillStyle = "#fff";
+    c.fillText(String(i + 1) + (sorted ? "위" : ""), A.L - 6, y + bh / 2);
+    if (done) {
+      c.textAlign = "left"; c.fillStyle = x.run.arrive! <= best + 1e-6 ? "#ffe17a" : "#fff";
+      const xe = A.L + (x.run.arrive! / tMax) * (A.R - A.L);
+      const txt = `${f3(x.run.arrive!)} s`;
+      if (xe + 70 < A.R) c.fillText(txt, xe + 5, y + bh / 2); else { c.textAlign = "right"; c.fillStyle = "#021"; c.fillText(txt, xe - 5, y + bh / 2); }
+    }
+  });
+}
+
+/* ───────── ① 직선: 갈릴레이의 원 ───────── */
+const galileo: SceneDef = {
+  id: "lines", icon: "📐", tab: "① 직선과 원",
+  title: "기울기가 다른 직선들 — 공들은 언제나 원 위에",
+  sub: "꼭대기 한 점에서 여러 기울기의 직선 레일로 공을 동시에 굴린다. 가파른 레일의 공은 빨리 가속하지만 길이 길고, 완만한 레일은 짧지만 느리다. 그 결과 어느 순간이든 공들은 꼭대기를 지나는 한 원 위에 놓이고, 그 원이 점점 커진다.",
+  chain: ["같은 출발점", "기울기 θ 만 다름", "a = g′ sin θ", "어느 순간이든 원 위", "큰 원에 동시 도착"],
+  params: { n: 13, D: 3 },
+  controls: [
+    { kind: "slider", key: "n", label: "직선 레일 개수", min: 5, max: 19, step: 2, fmt: v => `${v} 개` },
+    { kind: "slider", key: "D", label: "큰 원의 지름 D", min: 1.5, max: 4, step: 0.1, fmt: v => `${v.toFixed(1)} m`, note: "레일 끝이 모두 이 원 위에 있다 — 모든 공이 같은 시각에 도착" },
+  ],
+  explain: `
+<h3>왜 원이 될까?</h3>
+<p>수직선과 각 φ 를 이루는 직선 위에서 공의 가속도는 <span class="key">a = g′ cos φ</span>, 간 거리는</p>
+<span class="eq">s = ½ g′ t² · cos φ<small>(g′ : 구르는 공은 5/7 · g, 미끄러지는 공은 g)</small></span>
+<p>그런데 꼭대기를 지나고 지름이 <b>d</b> 인 원에서, 꼭대기로부터 각 φ 방향 현의 길이는 <span class="key">d · cos φ</span> 이다. 둘을 맞대면</p>
+<span class="eq">d(t) = ½ g′ t²<small>모든 공이 시각 t 에 지름 d(t) 인 원 위에 있다 (방향 φ 와 무관)</small></span>
+<p>그래서 레일 끝을 지름 D 인 큰 원 위에 두면 모든 공이 <span class="key">T = √(2D / g′)</span> 에 함께 도착한다. 갈릴레이가 《새로운 두 과학》(1638)에서 증명한 <b>현의 정리</b>다.</p>
+<h3>보는 법</h3>
+<ul><li>노란 원: 지금 순간 모든 공이 놓인 원 (지름 ½ g′ t²)</li>
+<li>스트로보(잔상): 같은 시간 간격마다 남긴 공 자국 — 동심원이 아닌, 꼭대기에 매달린 원들이 차례로 커진다</li>
+<li>‘레일 펼치기’를 켜면 레일을 앞뒤로 벌려 원이 원기둥처럼 보인다</li></ul>`,
+  build(p, g) {
+    const n = p.n as number, D = p.D as number, lanes: LaneDef[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (-80 + (160 * i) / (n - 1)) * PI / 180, L = D * Math.cos(a);
+      const hue = (i / (n - 1)) * 300;
+      lanes.push({ key: "l" + i, name: `${Math.round(90 - Math.abs(a * 180 / PI))}°`, color: `hsl(${hue} 85% 58%)`, path: P.line({ x: L * Math.sin(a), y: -L * Math.cos(a) }, 60), tag: false });
+    }
+    const T = Math.sqrt((2 * D) / g);
+    return {
+      lanes, ring: true, tEnd: T + 1.2,
+      extras(k) { const pts: P.V2[] = []; for (let i = 0; i <= 128; i++) { const a = (i / 128) * 2 * PI; pts.push({ x: (D / 2) * Math.sin(a), y: -D / 2 + (D / 2) * Math.cos(a) }); } k.line(pts, "#ffffff", { r: 0.008, alpha: 0.55 }); },
+      readouts(t, r) {
+        const d = Math.min(0.5 * g * t * t, D), done = r.filter(x => x.run.arrive !== null && t >= x.run.arrive).length;
+        const maxDev = Math.max(...r.map(x => x.dev));
+        const devTxt = maxDev < 0 ? "— (모두 도착)" : `${(maxDev * 1000).toFixed(1)} mm`;
+        return [["시각 t", `${f3(t)} s`], ["지금 원의 지름 ½g′t²", `${d.toFixed(3)} m`], ["큰 원 도착 예상 √(2D/g′)", `${f3(T)} s`, "good"], ["도착한 공", `${done} / ${r.length}`],
+          ["공과 원 사이 최대 거리", devTxt, maxDev < 0.003 ? "good" : "warn"], ["레일 기울기 범위", "10° ~ 90°"]];
+      },
+      graph(c, w, h, t, r) { timeBars(c, w, h, t, r, false); },
+      marks: [{ text: "A 출발점", x: 0, y: 0.12, cls: "mark" }, { text: `큰 원 (지름 ${D.toFixed(1)} m)`, x: D * 0.36, y: -D * 0.98, cls: "mark" }],
+      note: "막대: 레일마다 도착까지 걸린 시간 — 기울기와 상관없이 모두 같다",
+    };
+  },
+};
+
+/* ───────── ② 곡선 경주: 원이 깨진다 ───────── */
+const CURVES = [
+  { key: "cyc", name: "사이클로이드", color: "#ffc21a" },
+  { key: "line", name: "직선", color: "#3f8cff" },
+  { key: "arc", name: "원호", color: "#22c08a" },
+  { key: "steep", name: "급강하 곡선", color: "#ff4d6d" },
+  { key: "gentle", name: "완만한 출발 곡선", color: "#b27bff" },
+];
+function raceLanes(W: number, H: number, show: (k: string) => boolean): LaneDef[] {
+  const B = { x: W, y: -H };
+  const chordA = Math.atan2(H, W);
+  const arcA = Math.min(86, Math.max(55, (chordA * 180) / PI + 22)) * PI / 180;
+  const paths: Record<string, P.Path> = {
+    cyc: P.cycloid(W, H).path,
+    line: P.line(B),
+    arc: P.arc(B, arcA),
+    steep: P.bezier({ x: 0.02 * W, y: -1.0 * H }, { x: 0.32 * W, y: -1.0 * H }, B),
+    gentle: P.bezier({ x: 0.35 * W, y: -0.12 * H }, { x: 0.75 * W, y: -0.6 * H }, B),
+  };
+  return CURVES.filter(c => show(c.key)).map(c => ({ ...c, path: paths[c.key], tag: true }));
+}
+
+const race: SceneDef = {
+  id: "race", icon: "🏁", tab: "② 사이클로이드 경주",
+  title: "사이클로이드와 다른 곡선들의 경주",
+  sub: "같은 A 에서 같은 B 로 가는 여러 레일. 출발 직후에는 공들이 1번 장면처럼 한 원 위에 놓이지만(처음 방향의 직선과 거의 같으므로), 곡선이 휘면서 원이 깨진다. 끝까지 가장 먼저 도착하는 것은 언제나 사이클로이드다.",
+  chain: ["처음: 접선 = 직선", "원 위에 놓임", "곡률 때문에 원이 깨짐", "사이클로이드 1위"],
+  params: { k: 1.2, cyc: true, line: true, arc: true, steep: true, gentle: true },
+  controls: [
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.4, max: 3, step: 0.05, fmt: v => v.toFixed(2), note: "π/2 ≈ 1.57 보다 크면 사이클로이드가 B 보다 낮게 내려갔다가 올라온다" },
+    ...CURVES.map(c => ({ kind: "check" as const, key: c.key, label: c.name, color: c.color })),
+  ],
+  explain: `
+<h3>처음에는 왜 원 위에 있을까?</h3>
+<p>출발 직후 아주 짧은 시간 동안 공은 곡선의 <b>처음 접선</b>(직선)을 따라 움직인다. 1번 장면에서 본 것처럼 직선 위의 공들은 모두 지름 ½ g′ t² 인 원 위에 있으므로, 출발 방향이 다른 곡선들의 공도 처음에는 그 원 위에 놓인다. 곡선이 휘기 시작하면 가속도가 처음 기울기와 달라져 원에서 벗어난다.</p>
+<h3>최단 시간 곡선 (요한 베르누이, 1696)</h3>
+<p>속력은 높이만으로 정해진다: <span class="key">v = √(2 g′ y)</span> (y: 내려온 깊이). 걸리는 시간</p>
+<span class="eq">T = ∫ ds / √(2 g′ y)</span>
+<p>를 가장 작게 하는 곡선은 빛의 굴절(스넬 법칙 sin α / v = 일정)과 같은 식을 만족하고, 그 답이</p>
+<span class="eq">x = r(φ − sin φ),  y = r(1 − cos φ)<small>반지름 r 인 원이 천장 아래를 구를 때 원 위 한 점의 자취 = 사이클로이드</small></span>
+<p>도착 시간은 <span class="key">T = φ_B · √(r / g′)</span>.</p>
+<h3>곡선들</h3>
+<ul><li><b>직선</b>: 길이는 가장 짧지만 처음 가속이 약하다</li>
+<li><b>급강하 곡선</b>: 처음에 거의 수직으로 떨어져 빨리 빨라지지만, 바닥에서 너무 먼 길을 간다</li>
+<li><b>원호</b>: 사이클로이드와 비슷하지만 조금 느리다</li>
+<li><b>완만한 출발 곡선</b>: 처음에 천천히 출발해 가장 느리다</li></ul>
+<p class="note">구르는 공(5/7 g)이든 미끄러지는 공(g)이든 모든 곡선에 같은 비율이 곱해지므로 순위는 같다. (공 반지름이 곡선 휘어짐보다 아주 작다고 본다)</p>`,
+  build(p, g) {
+    const H = 2, W = (p.k as number) * H;
+    const lanes = raceLanes(W, H, k => p[k] as boolean);
+    return {
+      lanes, ring: true, tEnd: 0,
+      readouts(t, r) {
+        const done = r.filter(x => x.run.arrive !== null).sort((a, b) => a.run.arrive! - b.run.arrive!);
+        const rows: [string, string, string?][] = [["시각 t", `${f3(t)} s`], ["W / H", `${(p.k as number).toFixed(2)} (π/2 ≈ 1.571)`]];
+        done.forEach((x, i) => rows.push([`${i + 1}위 ${x.lane.name}`, t >= x.run.arrive! ? `${f3(x.run.arrive!)} s` : "달리는 중…", i === 0 ? "good" : undefined]));
+        const md = Math.max(...r.map(x => x.dev));
+        rows.push(["원에서 벗어난 최대 거리", md < 0 ? "— (모두 도착)" : `${(md * 100).toFixed(1)} cm${md < 0.01 ? " · 원 위" : " · 원이 깨짐"}`, md < 0 ? undefined : md < 0.01 ? "good" : "warn"]);
+        return rows;
+      },
+      graph(c, w, h, t, r) { timeBars(c, w, h, t, r, true); },
+      marks: [{ text: "A 출발", x: 0, y: 0.14, cls: "mark" }, { text: "B 도착", x: W, y: -H - 0.16, cls: "mark" }],
+      note: "막대: 각 곡선의 진행 시간 — 도착 순위대로. 노란 숫자가 최단 시간",
+    };
+  },
+};
+
+/* ───────── ③ W/H > π/2: 최저점을 지나 다시 올라간다 ───────── */
+const dip: SceneDef = {
+  id: "dip", icon: "↩", tab: "③ π/2 를 넘으면",
+  title: "수평 거리 / 수직 거리 > π/2 이면 — 내려갔다 다시 올라간다",
+  sub: "B 가 멀리 있으면(W/H > π/2) 가장 빠른 사이클로이드는 B 보다 더 낮은 최저점까지 내려가 속력을 충분히 얻은 다음 다시 올라와 B 에 닿는다. 내려가기만 하는 어떤 길보다도 빠르다.",
+  chain: ["더 깊이 내려감", "속력 √(2g′y) 증가", "올라가며 조금 잃음", "그래도 가장 빠름"],
+  params: { k: 2.6, wheel: true, cont: true },
+  controls: [
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.6, max: 5, step: 0.05, fmt: v => v.toFixed(2) + (v > PI / 2 ? "  > π/2" : v < PI / 2 ? "  < π/2" : ""), note: "π/2 ≈ 1.571 이 경계: 이때 B 가 바로 사이클로이드의 최저점" },
+    { kind: "check", key: "wheel", label: "사이클로이드를 그리는 구름원" },
+    { kind: "check", key: "cont", label: "사이클로이드 나머지 부분 (흐리게)" },
+  ],
+  explain: `
+<h3>경계값 π/2</h3>
+<p>사이클로이드 x = r(φ − sin φ), y = −r(1 − cos φ) 의 최저점은 <b>φ = π</b> 일 때 (x, y) = (πr, −2r). 이 점에서 <span class="key">수평 / 수직 = πr / 2r = π/2</span>.</p>
+<span class="eq">W / H = (φ_B − sin φ_B) / (1 − cos φ_B)<small>B 의 위치로 끝 매개변수 φ_B 를 정한다 (오른쪽 그래프)</small></span>
+<ul><li>W/H &lt; π/2 → φ_B &lt; π : 최저점에 닿기 전에 B 에 도착 (계속 내려가기만 함)</li>
+<li>W/H = π/2 → φ_B = π : B 가 바로 최저점, 수평으로 들어옴</li>
+<li>W/H &gt; π/2 → φ_B &gt; π : <b>최저점을 지나 다시 올라가서</b> B 에 도착</li></ul>
+<h3>왜 올라가는 길이 더 빠를까?</h3>
+<p>속력은 내려온 깊이로만 정해진다(v = √(2 g′ y)). 멀리 가야 할 때는 깊이 내려가 빠른 속력으로 대부분의 거리를 달리는 편이, 얕은 곳에서 느리게 가는 것보다 시간이 덜 든다. 비교 레일 ‘B 아래로 내려가지 않는 곡선’은 반지름 H/2 사이클로이드로 B 높이까지 내려간 뒤 수평으로 가는 레일이다.</p>
+<h3>구름원</h3>
+<p>반지름 r 인 원이 천장 아래를 미끄러짐 없이 구르면 원 위 한 점이 사이클로이드를 그린다. 놀랍게도 공이 사이클로이드를 따라 갈 때 이 원은 <span class="key">일정한 빠르기 ω = √(g′/r)</span> 로 구르며 공을 정확히 데리고 간다 (φ = ω t).</p>`,
+  build(p, g) {
+    const k = p.k as number, H = 1.6, W = k * H, B = { x: W, y: -H };
+    const c = P.cycloid(W, H);
+    const lanes: LaneDef[] = [{ key: "cyc", name: "사이클로이드", color: "#ffc21a", path: c.path, tag: true }, { key: "line", name: "직선", color: "#3f8cff", path: P.line(B), tag: true }];
+    if (k > PI / 2 + 0.02) {
+      const first = P.cycloidR(H / 2, PI, 1500);
+      lanes.push({ key: "mono", name: "B 아래로 안 내려가는 곡선", color: "#22c08a", path: P.join(first, [{ x: 0, y: 0 }, { x: W - (PI * H) / 2, y: 0 }]), tag: true });
+    } else lanes.push({ key: "arc", name: "원호", color: "#22c08a", path: P.arc(B, Math.min(86, (Math.atan2(H, W) * 180) / PI + 25) * PI / 180), tag: true });
+    const om = Math.sqrt(g / c.r), Tc = c.phiE / om;
+    const deep = 2 * c.r - H;
+    const marks: Mark[] = [{ text: "A", x: 0, y: 0.14, cls: "mark" }, { text: "B", x: W, y: -H + 0.16, cls: "mark" }];
+    if (c.phiE > PI) marks.push({ text: `최저점 (B 보다 ${(deep * 100).toFixed(0)} cm 낮음)`, x: PI * c.r, y: -2 * c.r - 0.16, cls: "warn" });
+    return {
+      lanes, tEnd: 0,
+      extras(kit) {
+        kit.line([{ x: -0.4, y: 0 }, { x: W + 0.4, y: 0 }], "#1d5f8c", { r: 0.02 });       // 천장(구름원이 굴러가는 선)
+        kit.line([{ x: -0.2, y: -H }, { x: W + 0.6, y: -H }], "#d94a5a", { r: 0.006, alpha: 0.85 });                              // B 높이
+        if (p.cont) { const rest: P.V2[] = []; for (let i = 0; i <= 200; i++) { const ph = c.phiE + (2 * PI - c.phiE) * (i / 200); rest.push({ x: c.r * (ph - Math.sin(ph)), y: -c.r * (1 - Math.cos(ph)) }); } if (c.phiE < 2 * PI - 0.01) kit.line(rest, "#ffc21a", { r: 0.008, alpha: 0.3 }); }
+        if (c.phiE > PI) kit.dot(PI * c.r, -2 * c.r, "#ff5a6a", 0.07);
+        if (!p.wheel) return;
+        const wh = kit.wheel(c.r, "#1479c9"), tip = kit.dot(0, 0, "#ff3b6b", 0.06);
+        return (t: number) => {
+          const ph = Math.min(om * t, c.phiE);
+          wh.set(c.r * ph, -c.r, ph);
+          tip.set(c.r * (ph - Math.sin(ph)), -c.r * (1 - Math.cos(ph)));
+        };
+      },
+      readouts(t, r) {
+        const rows: [string, string, string?][] = [["W / H", `${k.toFixed(2)}  ${k > PI / 2 ? ">" : "≤"} π/2`, k > PI / 2 ? "warn" : "good"],
+          ["끝 매개변수 φ_B", `${(c.phiE * 180 / PI).toFixed(1)}°  (π = 180°)`], ["구름원 반지름 r", `${c.r.toFixed(3)} m`],
+          ["최저점 깊이 − B 깊이", deep > 1e-3 ? `${(deep * 100).toFixed(1)} cm 더 내려감` : "최저점에 닿지 않음"],
+          ["이론 T = φ_B √(r/g′)", `${f3(Tc)} s`, "good"]];
+        r.forEach(x => rows.push([x.lane.name, x.run.arrive !== null ? (t >= x.run.arrive ? `${f3(x.run.arrive)} s` : "달리는 중…") : "—"]));
+        return rows;
+      },
+      graph(cx, w, h) {
+        const A = axes(cx, w, h), kMax = 5.5, X = (ph: number) => A.L + (ph / (2 * PI)) * (A.R - A.L), Y = (v: number) => A.B - (Math.min(v, kMax) / kMax) * (A.B - A.T);
+        cx.fillStyle = "rgba(255,90,106,.12)"; cx.fillRect(X(PI), A.T, X(2 * PI) - X(PI), A.B - A.T);
+        cx.strokeStyle = "rgba(255,255,255,.25)"; cx.beginPath(); cx.moveTo(A.L, A.B); cx.lineTo(A.R, A.B); cx.moveTo(A.L, A.T); cx.lineTo(A.L, A.B); cx.stroke();
+        cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(X(PI), A.T); cx.lineTo(X(PI), A.B); cx.moveTo(A.L, Y(PI / 2)); cx.lineTo(A.R, Y(PI / 2)); cx.stroke(); cx.setLineDash([]);
+        cx.strokeStyle = "#ffc21a"; cx.lineWidth = 2.5; cx.beginPath();
+        for (let i = 1; i <= 300; i++) { const ph = (i / 300) * 2 * PI * 0.985; const x = X(ph), y = Y(P.cycRatio(ph)); i === 1 ? cx.moveTo(x, y) : cx.lineTo(x, y); }
+        cx.stroke(); cx.lineWidth = 1;
+        cx.fillStyle = "#fff"; cx.beginPath(); cx.arc(X(c.phiE), Y(k), 5, 0, 2 * PI); cx.fill();
+        cx.fillStyle = "rgba(220,240,255,.75)"; cx.textAlign = "center";
+        [["0", 0], ["π/2", PI / 2], ["π", PI], ["3π/2", 1.5 * PI], ["2π", 2 * PI]].forEach(([s, v]) => cx.fillText(s as string, X(v as number), A.B + 13));
+        cx.textAlign = "right"; [0, 1, 2, 3, 4, 5].forEach(v => cx.fillText(String(v), A.L - 6, Y(v)));
+        cx.textAlign = "right"; cx.fillStyle = "#cfe8ff"; cx.fillText("W/H = π/2", A.R - 4, Y(PI / 2) - 9);
+        cx.textAlign = "left"; cx.fillStyle = "#ffb0b8"; cx.fillText("최저점을 지남", X(PI) + 6, A.T + 8);
+        cx.fillStyle = "#fff6d0"; cx.fillText("φ_B", A.R - 26, A.B - 10);
+      },
+      marks, note: "W/H = (φ − sin φ)/(1 − cos φ) 그래프. 흰 점이 지금 B — 붉은 영역(φ > π)이면 최저점을 지나 올라간다",
+    };
+  },
+};
+
+/* ───────── ④ 덤: 등시곡선 ───────── */
+const tauto: SceneDef = {
+  id: "tauto", icon: "⏱", tab: "④ 등시곡선 (덤)",
+  title: "사이클로이드는 등시곡선이기도 하다",
+  sub: "사이클로이드 그릇의 서로 다른 높이에서 공을 동시에 놓으면, 높이와 상관없이 모두 같은 순간에 바닥에 닿는다 (하위헌스, 1673). 높은 곳의 공은 길이 길지만 더 가파르게 가속한다.",
+  chain: ["다른 높이에서 출발", "가파를수록 더 가속", "바닥에 동시 도착", "주기도 진폭과 무관"],
+  params: { r: 1 },
+  controls: [{ kind: "slider", key: "r", label: "구름원 반지름 r (그릇 크기)", min: 0.6, max: 1.4, step: 0.05, fmt: v => `${v.toFixed(2)} m`, note: "바닥 도착 시간 π √(r/g′) 은 r 로만 정해진다" }],
+  explain: `
+<h3>왜 동시에 도착할까?</h3>
+<p>바닥에서 잰 호의 길이를 u 라 하면 사이클로이드에서 높이는 <span class="key">h = u² / (8r)</span>. 접선 방향 운동방정식이</p>
+<span class="eq">u″ = −g′ dh/du = −(g′ / 4r) · u<small>진폭과 상관없이 정확한 단진동</small></span>
+<p>이 되어, 어디서 놓든 주기 <span class="key">4π √(r / g′)</span>, 바닥까지 <span class="key">π √(r / g′)</span> 가 걸린다. 그래서 하위헌스는 사이클로이드 진자로 정확한 시계를 만들려 했다.</p>
+<p class="note">원 모양 그릇(보통 진자)에서는 높이 놓을수록 주기가 조금 길어진다.</p>`,
+  build(p, g) {
+    const r = p.r as number, path = P.cycloidR(r, 2 * PI, 4000);
+    const phis = [0.35, 0.8, 1.3, 1.85, 2.5];
+    const cols = ["#ff4d6d", "#ff9f40", "#ffc21a", "#22c08a", "#3f8cff"];
+    const lanes: LaneDef[] = phis.map((ph, i) => ({ key: "b" + i, name: `높이 ${(r * (1 + Math.cos(ph)) * 100).toFixed(0)} cm`, color: cols[i], path, s0: 4 * r * (1 - Math.cos(ph / 2)), tag: true, loop: true }));
+    const Tq = PI * Math.sqrt(r / g);
+    return {
+      lanes, forceSpread: true, tEnd: 4 * Tq,
+      extras(kit) { kit.line([{ x: PI * r, y: -2 * r - 0.05 }, { x: PI * r, y: 0.2 }], "#ffffff", { r: 0.006, alpha: 0.6, z: 0 }); },
+      readouts(t, rr) {
+        const n = Math.floor(t / (2 * Tq) + 0.5), next = (2 * n + 1) * Tq;
+        const atBottom = Math.abs(((t - Tq) % (2 * Tq) + 2 * Tq) % (2 * Tq)) < 0.015 || Math.abs((((t - Tq) % (2 * Tq)) + 2 * Tq) % (2 * Tq) - 2 * Tq) < 0.015;
+        const xs = rr.map(x => P.at(x.lane.path, P.sAt(x.run, t)).x - PI * r);
+        const spread = Math.max(...xs) - Math.min(...xs);
+        return [["시각 t", `${f3(t)} s`], ["바닥 도착 π√(r/g′)", `${f3(Tq)} s`, "good"], ["주기 4π√(r/g′)", `${f3(4 * Tq)} s`], ["다음 바닥 도착", `${f3(next)} s`],
+          ["공들의 수평 위치 차이", atBottom ? "0 — 모두 바닥!" : `${(spread * 100).toFixed(1)} cm`, atBottom ? "good" : undefined]];
+      },
+      graph(c, w, h, t, rr) {
+        const A = axes(c, w, h), tM = 4 * Tq, X = (tt: number) => A.L + (tt / tM) * (A.R - A.L), Y = (v: number) => (A.T + A.B) / 2 - (v / (PI * r)) * (A.B - A.T) / 2;
+        c.strokeStyle = "rgba(255,255,255,.25)"; c.beginPath(); c.moveTo(A.L, Y(0)); c.lineTo(A.R, Y(0)); c.stroke();
+        c.setLineDash([4, 4]); [Tq, 3 * Tq].forEach(tt => { c.beginPath(); c.moveTo(X(tt), A.T); c.lineTo(X(tt), A.B); c.stroke(); }); c.setLineDash([]);
+        rr.forEach(x => { c.strokeStyle = x.lane.color; c.lineWidth = 2; c.beginPath(); for (let i = 0; i <= 240; i++) { const tt = (i / 240) * tM, v = P.at(x.lane.path, P.sAt(x.run, tt)).x - PI * r; i ? c.lineTo(X(tt), Y(v)) : c.moveTo(X(tt), Y(v)); } c.stroke(); });
+        c.lineWidth = 1; c.strokeStyle = "#fff"; c.beginPath(); c.moveTo(X(t % tM), A.T); c.lineTo(X(t % tM), A.B); c.stroke();
+        c.fillStyle = "rgba(220,240,255,.75)"; c.textAlign = "center"; c.fillText("T/4", X(Tq), A.B + 13); c.fillText("3T/4", X(3 * Tq), A.B + 13);
+        c.textAlign = "right"; c.fillText("바닥", A.L - 6, Y(0));
+      },
+      marks: [{ text: "바닥", x: PI * r, y: -2 * r - 0.16, cls: "mark" }],
+      note: "가로: 시간, 세로: 바닥으로부터 수평 위치. 진폭은 달라도 모든 선이 같은 순간에 0(바닥)을 지난다",
+    };
+  },
+};
+
+export const SCENES: SceneDef[] = [galileo, race, dip, tauto];

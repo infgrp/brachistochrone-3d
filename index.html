@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b3554">
+  <title>최단 시간 곡선 · 사이클로이드 3차원 실험실</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚪</text></svg>">
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo" aria-hidden="true">◡</span>최단 시간 곡선 실험실</h1>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="실험 고르기"></nav>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage" aria-label="3차원 실험 장면">
+      <canvas id="canvas" tabindex="0" aria-label="곡선을 따라 구르는 공의 3차원 실험. 드래그하여 돌리고 휠로 확대합니다."></canvas>
+      <div id="tags" class="tags" aria-hidden="true"></div>
+      <div class="cam-bar"><span class="bar-title">시점</span><div id="cams" class="cams"></div></div>
+      <div class="tool-bar">
+        <button type="button" id="go" class="tb big">▶ 출발</button>
+        <button type="button" id="pause" class="tb" aria-pressed="false">❚❚ 멈춤</button>
+        <span class="speed"><label for="slow">느리게</label><input id="slow" type="range" min="0.05" max="1" step="0.05" value="0.25"><output id="slow-out">×0.25</output></span>
+        <span class="speed"><label for="scrub">시간</label><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"></span>
+        <button type="button" id="fullscreen" class="tb" title="전체 화면">⛶</button>
+      </div>
+      <div class="clock" id="clock">t = 0.000 s</div>
+      <p class="hint">왼쪽 드래그: 회전 · 휠: 확대 · 오른쪽 드래그: 이동 · 스페이스: 멈춤 · R: 다시 출발 · 시간 막대를 끌면 원하는 순간을 본다</p>
+    </section>
+
+    <aside class="panel" aria-label="설명과 조작">
+      <section class="card head">
+        <h2 id="p-title"></h2>
+        <p id="p-sub" class="sub"></p>
+        <div id="chain" class="chain"></div>
+      </section>
+      <section class="card">
+        <h3>조작</h3>
+        <div id="controls" class="controls"></div>
+      </section>
+      <section class="card">
+        <h3>지금 값</h3>
+        <dl id="readouts" class="readouts"></dl>
+        <canvas id="graph" class="graph" aria-label="그래프"></canvas>
+        <p id="graph-note" class="graph-note"></p>
+      </section>
+      <section class="card explain" id="explain"></section>
+    </aside>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
