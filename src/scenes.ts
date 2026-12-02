@@ -29,6 +29,8 @@ export interface Built {
 }
 
 export interface SceneDef {
+  /** true: 판을 세운 연직 평면 운동 (레일 위를 구름), 아니면 기울기 α 인 비탈면 위 */
+  vertical?: boolean;
   id: string; icon: string; tab: string; title: string; sub: string; chain: string[];
   params: Params; controls: Ctl[]; explain: string;
   build(p: Params, g: number): Built;
@@ -75,33 +77,33 @@ function timeBars(c: CanvasRenderingContext2D, w: number, h: number, t: number, 
 
 /* ───────── ① 직선: 갈릴레이의 원 ───────── */
 const galileo: SceneDef = {
-  id: "lines", icon: "📐", tab: "① 직선과 원",
-  title: "한 비탈면 위, 방향이 다른 직선 홈들 — 공들은 언제나 원 위에",
-  sub: "기울어진 판(비탈면) 한 장 위에 한 점에서 부채꼴로 퍼지는 직선 홈들을 팠다. 판은 하나지만 홈의 방향에 따라 실제 기울기가 다르다 — 비탈 아래로 곧게 내려가는 홈이 가장 가파르고, 옆으로 비스듬한 홈일수록 완만하다. 공을 동시에 놓으면 어느 순간이든 공들은 판 위의 한 원 위에 놓이고, 그 원이 점점 커진다.",
-  chain: ["한 비탈면 · 같은 출발점", "홈 방향 φ 만 다름", "a = g′ cos φ", "어느 순간이든 원 위", "큰 원에 동시 도착"],
+  vertical: true, id: "lines", icon: "📐", tab: "① 직선과 원",
+  title: "기울기가 다른 직선 레일들 — 공들은 언제나 원 위에",
+  sub: "세운 판 앞의 한 연직 평면에, 꼭대기 한 점에서 기울기가 다른 직선 레일들을 달았다(평면 운동). 공을 동시에 놓으면 가파른 레일의 공은 빨리 가속하지만 길이 길고, 완만한 레일은 짧지만 느리다. 그 결과 어느 순간이든 공들은 꼭대기를 지나는 한 원 위에 놓이고, 그 원이 점점 커진다.",
+  chain: ["연직 평면 · 같은 출발점", "기울기만 다름", "a = g′ cos φ", "어느 순간이든 원 위", "큰 원에 동시 도착"],
   params: { n: 13, D: 3 },
   controls: [
-    { kind: "slider", key: "n", label: "직선 홈 개수", min: 5, max: 19, step: 2, fmt: v => `${v} 개` },
-    { kind: "slider", key: "D", label: "큰 원의 지름 D", min: 1.5, max: 4, step: 0.1, fmt: v => `${v.toFixed(1)} m`, note: "홈 끝이 모두 판 위의 이 원 위에 있다 — 모든 공이 같은 시각에 도착" },
+    { kind: "slider", key: "n", label: "직선 레일 개수", min: 5, max: 19, step: 2, fmt: v => `${v} 개` },
+    { kind: "slider", key: "D", label: "큰 원의 지름 D", min: 1.5, max: 4, step: 0.1, fmt: v => `${v.toFixed(1)} m`, note: "레일 끝이 모두 이 원 위에 있다 — 모든 공이 같은 시각에 도착" },
   ],
   explain: `
 <h3>왜 원이 될까?</h3>
-<p>기울기 α 인 판 위에서 중력이 판을 따라 끄는 성분은 <b>g sin α</b> (비탈 아래쪽). 비탈 아래 방향과 각 φ 를 이루는 홈에서 공의 가속도는 <span class="key">a = g′ cos φ</span>, 간 거리는</p>
-<span class="eq">s = ½ g′ t² · cos φ<small>g′ = g sin α (미끄러짐) 또는 5/7 · g sin α (구름)</small></span>
-<p>그런데 판 위에서 꼭대기를 지나고 지름이 <b>d</b> 인 원에서, 꼭대기로부터 각 φ 방향 현의 길이는 <span class="key">d · cos φ</span> 이다. 둘을 맞대면</p>
+<p>연직선과 각 φ 를 이루는 직선 레일 위에서 공의 가속도는 <span class="key">a = g′ cos φ</span>, 간 거리는</p>
+<span class="eq">s = ½ g′ t² · cos φ<small>g′ = g (미끄러짐) 또는 5/7 · g (속이 찬 공이 구름)</small></span>
+<p>그런데 꼭대기를 지나고 지름이 <b>d</b> 인 (연직 평면 위의) 원에서, 꼭대기로부터 각 φ 방향 현의 길이는 <span class="key">d · cos φ</span> 이다. 둘을 맞대면</p>
 <span class="eq">d(t) = ½ g′ t²<small>모든 공이 시각 t 에 지름 d(t) 인 원 위에 있다 (방향 φ 와 무관)</small></span>
 <p>그래서 레일 끝을 지름 D 인 큰 원 위에 두면 모든 공이 <span class="key">T = √(2D / g′)</span> 에 함께 도착한다. 갈릴레이가 《새로운 두 과학》(1638)에서 증명한 <b>현의 정리</b>다.</p>
 <h3>보는 법</h3>
 <ul><li>노란 원: 지금 순간 모든 공이 놓인 원 (지름 ½ g′ t²)</li>
 <li>스트로보(잔상): 같은 시간 간격마다 남긴 공 자국 — 동심원이 아닌, 꼭대기에 매달린 원들이 차례로 커진다</li>
-<li>‘옆에서’ 시점: 판 전체가 하나의 비탈선으로 보이고, 모든 공이 그 비탈선 위에 있다</li>
-<li>판의 기울기 α 를 바꿔도 원은 그대로 — 커지는 빠르기만 sin α 배</li></ul>`,
+<li>모든 레일과 공이 한 연직 평면 안에 있다 — 평면 운동</li>
+<li>‘비스듬히’ 시점에서 돌려 보면 공이 두 줄 레일 위에 올라 구르는 모습이 보인다</li></ul>`,
   build(p, g) {
     const n = p.n as number, D = p.D as number, lanes: LaneDef[] = [];
     for (let i = 0; i < n; i++) {
       const a = (-80 + (160 * i) / (n - 1)) * PI / 180, L = D * Math.cos(a);
       const hue = (i / (n - 1)) * 300;
-      lanes.push({ key: "l" + i, name: `${Math.round(Math.abs(a * 180 / PI))}°`, color: `hsl(${hue} 85% 58%)`, path: P.line({ x: L * Math.sin(a), y: -L * Math.cos(a) }, 60), tag: false });
+      lanes.push({ key: "l" + i, name: `${Math.round(90 - Math.abs(a * 180 / PI))}°`, color: `hsl(${hue} 85% 58%)`, path: P.line({ x: L * Math.sin(a), y: -L * Math.cos(a) }, 60), tag: false });
     }
     const T = Math.sqrt((2 * D) / g);
     return {
@@ -112,11 +114,11 @@ const galileo: SceneDef = {
         const maxDev = Math.max(...r.map(x => x.dev));
         const devTxt = maxDev < 0 ? "— (모두 도착)" : `${(maxDev * 1000).toFixed(1)} mm`;
         return [["시각 t", `${f3(t)} s`], ["지금 원의 지름 ½g′t²", `${d.toFixed(3)} m`], ["큰 원 도착 예상 √(2D/g′)", `${f3(T)} s`, "good"], ["도착한 공", `${done} / ${r.length}`],
-          ["공과 원 사이 최대 거리", devTxt, maxDev < 0.003 ? "good" : "warn"], ["홈 방향 (비탈 아래쪽과 각)", "−80° ~ +80°"]];
+          ["공과 원 사이 최대 거리", devTxt, maxDev < 0.003 ? "good" : "warn"], ["레일 기울기 (수평과 이루는 각)", "10° ~ 90°"]];
       },
       graph(c, w, h, t, r) { timeBars(c, w, h, t, r, false); },
       marks: [{ text: "A 출발점", x: 0, y: 0.12, cls: "mark" }, { text: `큰 원 (지름 ${D.toFixed(1)} m)`, x: D * 0.36, y: -D * 0.98, cls: "mark" }],
-      note: "막대: 홈마다 도착까지 걸린 시간 — 방향(실제 기울기)과 상관없이 모두 같다",
+      note: "막대: 레일마다 도착까지 걸린 시간 — 기울기와 상관없이 모두 같다",
     };
   },
 };
