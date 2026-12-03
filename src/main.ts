@@ -35,19 +35,22 @@ const st = {
   tab: 0, t: 0, playing: false, slow: 0.25, rolling: true, slope: 30, strobe: true, tags: true, loop: true, sound: false,
   params: SCENES.map(s => ({ ...s.params })) as Params[],
 };
-const SIN = () => Math.sin((st.slope * Math.PI) / 180);
+const SIN = () => (SCENES[st.tab]?.vertical ? 1 : Math.sin((st.slope * Math.PI) / 180));
 const G_EFF = () => P.G * SIN() * (st.rolling ? 5 / 7 : 1);
 // 공은 판 크기(낙차 2 m)에 비해 작게, 홈은 공 양옆 아래를 받치는 가는 두 줄
 const BALL_R = 0.032, RAIL_R = 0.0055, RAIL_GAP = BALL_R * 0.78;
 const STROBE = 0.1;
 
 interface Lane extends LaneDef {
-  run: P.Run; ball: Mesh; ghost: Mesh; ghostM: number[]; strobeK: number; tagEl?: HTMLElement; dinged: boolean; lastS: number;
+  run: P.Run; h: number; ball: Mesh; ghost: Mesh; ghostM: number[]; strobeK: number; tagEl?: HTMLElement; dinged: boolean; lastS: number;
 }
 let built: Built, lanes: Lane[] = [], root: TransformNode | null = null, off = { x: 0, y: 0 }, tEnd = 3, extraTick: ((t: number, r: RunInfo[]) => void) | void;
 let ring: Mesh | null = null, arcL: Mesh | null = null, arcR: Mesh | null = null, arcRest: Mesh | null = null, ringFill: Mesh | null = null, ringMat: StandardMaterial | null = null, ringFillMat: StandardMaterial | null = null, ringT = 0, ringRuns = 0;
 let ghostRings: Mesh[] = [], ghostRingK = 0, boardW = 4, boardH = 3;
 const markEls: { el: HTMLElement; p: Vector3; world?: boolean }[] = [];
+/** 세로 경주로 배치: 홈 하나의 폭 · 앞면 깊이 · 바닥 높이 */
+let VERT: { laneW: number; front: number; yBase: number } | null = null;
+const LIP = 0.035, WALL = 0.018;
 let handleMeshes: Mesh[] = [], dragPts: P.V2[] | null = null, dragI = -1, preview: Mesh | null = null;
 
 /** 비탈면 위 좌표 (x, y) 와 판에서의 높이 h → root 안의 좌표 (판의 법선 = −z) */
@@ -108,10 +111,11 @@ function build(keepCam = false) {
   $("tags").innerHTML = ""; markEls.length = 0;
   const alpha = (st.slope * Math.PI) / 180;
   root = new TransformNode("root", scene);
-  root.rotation.x = Math.PI / 2 - alpha;                 // 판의 위쪽(y) 이 비탈 위쪽으로, 앞면(−z) 이 하늘 쪽으로
-  root.computeWorldMatrix(true);
   const def = SCENES[st.tab], g = G_EFF();
+  root.rotation.x = def.vertical ? 0 : Math.PI / 2 - alpha;   // 판의 위쪽(y) 이 비탈 위쪽으로, 앞면(−z) 이 하늘 쪽으로 (세로 경주로는 판이 수직)
+  root.computeWorldMatrix(true);
   built = def.build(st.params[st.tab], g);
+  VERT = null;
 
   // 경계 → 판 가운데 맞춤
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -121,6 +125,13 @@ function build(keepCam = false) {
   off = { x: -(x0 + x1) / 2, y: -(y0 + y1) / 2 };
   const bw = x1 - x0 + pad.x, bh = y1 - y0 + pad.y; boardW = bw; boardH = bh;
 
+  if (def.vertical) {
+    let yb = Infinity; for (const l of built.lanes) for (const p of l.path.pts) yb = Math.min(yb, p.y);
+    VERT = { laneW: 0.15, front: 0.15 * built.lanes.length, yBase: yb - 0.3 };
+    boardH = y1 - VERT.yBase + 0.5; boardW = x1 - x0 + 1.4;
+    const ground = MeshBuilder.CreateGround("ground", { width: 40, height: 40 }, scene); ground.position.y = VERT.yBase + off.y - 0.002;
+    const gm = new StandardMaterial("groundM", scene); gm.diffuseColor = C3("#0a3a5e"); gm.specularColor = Color3.Black(); gm.alpha = 0.55; ground.material = gm; ground.receiveShadows = true; ground.isPickable = false;
+  } else {
   // 비탈면 판 (모눈) + 두께
   const board = MeshBuilder.CreatePlane("board", { width: bw, height: bh }, scene); board.parent = root; board.position.set(0, 0, -0.001);
   const gt = new DynamicTexture("grid", { width: 2048, height: Math.round(2048 * bh / bw) }, scene, true);
@@ -152,13 +163,16 @@ function build(keepCam = false) {
     const arc = MeshBuilder.CreateTube("angleArc", { path: pts, radius: 0.012 }, scene); const am = mat("arcM", "#ffd84a", { emissive: 0.9 }); am.disableLighting = true; arc.material = am;
     const el = document.createElement("div"); el.className = "tag val"; el.textContent = `α = ${st.slope}°`; $("tags").appendChild(el);
     markEls.push({ el, p: new Vector3(x - 0.05, low.y + R * Math.sin(alpha / 2) + 0.05, low.z + R * 1.25), world: true }); }
+  }
 
   // 홈(안내 레일) · 공
   const railM = new Map<string, StandardMaterial>(), seen = new Set<P.Path>();
   let roadM: StandardMaterial | undefined;
   lanes = built.lanes.map((d, i) => {
     if (!railM.has(d.color)) railM.set(d.color, mat("rail" + i, d.color, { spec: 0.8, emissive: 0.15 }));
-    if (!seen.has(d.path)) {
+    const h = VERT ? VERT.laneW * (built.lanes.length - 0.5 - i) : BALL_R;      // 첫 곡선(사이클로이드)이 맨 앞
+    if (VERT) vTrack(d.path, h - VERT.laneW / 2, h + VERT.laneW / 2, VERT.yBase, d.color, i);
+    else if (!seen.has(d.path)) {
       seen.add(d.path);
       if (built.arc) {
         // 비탈길 위의 곧은 길: 납작한 길바닥 + 가운데 색 선 (공의 중심이 이 선 위를 지난다)
@@ -178,7 +192,7 @@ function build(keepCam = false) {
     ghost.material = mat("ghostM" + i, d.color, { alpha: 0.38, emissive: 0.35 }); ghost.parent = root; ghost.isVisible = false;
     glow.addExcludedMesh(ghost);
     const run = P.simulate(d.path, g, { s0: d.s0, tMax: (built.tEnd || 14) + 0.5, stopAtEnd: !d.loop });
-    const ln: Lane = { ...d, run, ball, ghost, ghostM: [], strobeK: 0, dinged: false, lastS: d.s0 ?? 0 };
+    const ln: Lane = { ...d, run, h, ball, ghost, ghostM: [], strobeK: 0, dinged: false, lastS: d.s0 ?? 0 };
     if (d.tag) { const el = document.createElement("div"); el.className = "tag"; $("tags").appendChild(el); ln.tagEl = el; }
     return ln;
   });
@@ -195,20 +209,20 @@ function build(keepCam = false) {
   }
   if (built.ring) {
     ringMat = mat("ringM", "#ffc400", { emissive: 1 }); ringMat.disableLighting = true;
-    ring = MeshBuilder.CreateTube("ring", { path: circlePts(0.01, BALL_R), radius: 0.008, tessellation: 8, updatable: true }, scene); ring.material = ringMat; ring.parent = root; glow.addExcludedMesh(ring);
+    ring = MeshBuilder.CreateTube("ring", { path: circlePts(0.01, RING_H()), radius: 0.008, tessellation: 8, updatable: true }, scene); ring.material = ringMat; ring.parent = root; glow.addExcludedMesh(ring);
     ringFillMat = mat("ringF", "#ffd84a", { alpha: 0.16, emissive: 0.6 }); ringFillMat.disableLighting = true; ringFillMat.backFaceCulling = false;
     ringFill = MeshBuilder.CreateDisc("ringFill", { radius: 0.5, tessellation: 96 }, scene);
     ringFill.material = ringFillMat; ringFill.parent = root; ringFill.isPickable = false; glow.addExcludedMesh(ringFill);
   }
 
   // 표지
-  for (const m of built.marks) { const el = document.createElement("div"); el.className = "tag " + (m.cls ?? ""); el.textContent = m.text; $("tags").appendChild(el); markEls.push({ el, p: L3(m.x, m.y, 0.08) }); }
+  for (const m of built.marks) { const el = document.createElement("div"); el.className = "tag " + (m.cls ?? ""); el.textContent = m.text; $("tags").appendChild(el); markEls.push({ el, p: L3(m.x, m.y, VERT ? VERT.front + 0.05 : 0.08) }); }
 
   // 장면별 덧붙이기 (모두 판 위)
   const kit: Kit = {
     line(pts, color, o = {}) {
       const m = mat("kitL", color, { alpha: o.alpha, emissive: o.glow ? 0.8 : 0.35 });
-      return tube("kitLine", pts.map(p => L3(p.x, p.y, o.z ?? (o.r ?? 0.006))), o.r ?? 0.006, m);
+      return tube("kitLine", pts.map(p => L3(p.x, p.y, VERT ? VERT.front + 0.02 : o.z ?? (o.r ?? 0.006))), o.r ?? 0.006, m);
     },
     wheel(r, color) {
       const node = new TransformNode("wheel", scene); node.parent = root;
@@ -226,6 +240,7 @@ function build(keepCam = false) {
       return { set(px, py) { s.position = L3(px, py, size / 2 + 0.01); } };
     },
     marker(x, y, r, color) {
+      if (VERT) return finishBanner(x, y, color);
       const tr = MeshBuilder.CreateTorus("finish", { diameter: 2 * r, thickness: 0.02, tessellation: 64 }, scene); tr.rotation.x = Math.PI / 2; tr.parent = root;
       tr.position = L3(x, y, 0.025);
       const m = mat("finishM", color, { emissive: 0.3 }); m.disableLighting = true; tr.material = m;
@@ -237,6 +252,13 @@ function build(keepCam = false) {
       return { set(k, c) { m.emissiveColor = C3(c ?? color).scale(k); } };
     },
     gate(x0, x1, y, color) {
+      if (VERT) {
+        // 출발판: A 바로 앞을 막는 얇은 판 (모든 홈을 가로지름), 들리며 사라진다
+        const V = VERT, b = MeshBuilder.CreateBox("gate", { width: 0.018, height: 0.14, depth: V.front + 0.04 }, scene); b.parent = root;
+        const m = mat("gateM", color, { spec: 0.6 }); b.material = m; shadows.addShadowCaster(b);
+        const base = L3(BALL_R * 2.4, 0.02, V.front / 2);
+        return { lift(v) { b.position = base.add(new Vector3(0, 0.35 * v, 0)); m.alpha = 1 - v; b.setEnabled(v < 0.99); } };
+      }
       const b = MeshBuilder.CreateBox("gate", { width: x1 - x0, height: 0.022, depth: 0.03 }, scene); b.parent = root;
       const m = mat("gateM", color, { spec: 0.6 }); b.material = m; shadows.addShadowCaster(b);
       const base = L3((x0 + x1) / 2, y, 0.015);
@@ -300,8 +322,10 @@ function reset(play = true) {
 }
 const ballPos = (l: Lane, s: number) => {
   const q = P.at(l.path, s);
+  if (VERT) return { q, p: L3(q.x - q.ty * BALL_R, q.y + q.tx * BALL_R, l.h) };     // 홈 바닥 위: 곡선에서 위쪽 법선 방향으로 R
   return { q, p: L3(q.x, q.y, BALL_R) };
 };
+const RING_H = () => (VERT ? VERT.front + 0.03 : BALL_R);
 /** 시각 t 에 공들이 갈릴레이 원(지름 ½g′t²)에서 벗어난 최대 거리 (모두 도착했으면 −1) */
 function ringDev(t: number) {
   const d = 0.5 * G_EFF() * t * t;
@@ -341,7 +365,7 @@ function addStrobes(t: number) {
       ghostRingK++;
       if (ringFade(ringDev(ghostRingK * STROBE)) < 0.5) continue;      // 원이 깨진 뒤에는 자국을 남기지 않는다
       const d = 0.5 * G_EFF() * (ghostRingK * STROBE) ** 2;
-      const m = MeshBuilder.CreateTube("gring", { path: circlePts(d, 0.004, 72), radius: 0.0032, tessellation: 6 }, scene);
+      const m = MeshBuilder.CreateTube("gring", { path: circlePts(d, VERT ? RING_H() - 0.002 : 0.004, 72), radius: 0.0032, tessellation: 6 }, scene);
       const gm = mat("gringM", "#e0a800", { alpha: 0.6, emissive: 0.7 }); gm.disableLighting = true; m.material = gm; m.parent = root; glow.addExcludedMesh(m);
       ghostRings.push(m);
     }
@@ -367,7 +391,7 @@ function render(t: number) {
     // 판 위를 미끄러짐 없이 구른다: 회전축 = 법선 × 진행 방향, 각 = Δs / R
     const ds = s - l.lastS; l.lastS = s;
     if (st.rolling && Math.abs(ds) > 1e-7) {
-      const axis = Vector3.Cross(UP, new Vector3(q.tx, q.ty, 0)).normalize();
+      const axis = VERT ? new Vector3(0, 0, -1) : Vector3.Cross(UP, new Vector3(q.tx, q.ty, 0)).normalize();
       l.ball.rotationQuaternion = Quaternion.RotationAxis(axis, ds / BALL_R).multiply(l.ball.rotationQuaternion!);
     }
     const arrived = !l.loop && l.run.arrive !== null && t >= l.run.arrive;
@@ -398,8 +422,8 @@ function render(t: number) {
     ringMat!.alpha = fade; ringFillMat!.alpha = 0.16 * fade;
     ring.setEnabled(showRing); ringFill?.setEnabled(showRing);
     if (showRing && Math.abs(ringT - t) > 1e-6) {
-      MeshBuilder.CreateTube("ring", { path: circlePts(d, BALL_R), instance: ring });
-      if (ringFill) { ringFill.position = L3(0, -d / 2, 0.003); ringFill.scaling.set(d, d, 1); }
+      MeshBuilder.CreateTube("ring", { path: circlePts(d, RING_H()), instance: ring });
+      if (ringFill) { ringFill.position = L3(0, -d / 2, VERT ? RING_H() - 0.004 : 0.003); ringFill.scaling.set(d, d, 1); }
       ringT = t;
     }
   }
@@ -411,7 +435,7 @@ function render(t: number) {
 }
 let lastInfo: RunInfo[] = [], panelDirty = true, panelClock = 0;
 function drawPanel() {
-  const rows: [string, string, string?][] = [...(SCENES[st.tab].geo ? [] : [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`] as [string, string]]), ...built.readouts(st.t, lastInfo, G_EFF())];
+  const rows: [string, string, string?][] = [...(SCENES[st.tab].geo || SCENES[st.tab].vertical ? [] : [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`] as [string, string]]), ...built.readouts(st.t, lastInfo, G_EFF())];
   $("readouts").innerHTML = rows.map(([k, v, c], i) => `<div class="ro ${c ?? ""} ${i === 0 ? "wide" : ""}"><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("graph").style.height = `${built.graphH ?? 220}px`;
   const gc = $<HTMLCanvasElement>("graph"), dpr = Math.min(2, devicePixelRatio || 1), w = gc.clientWidth, h = gc.clientHeight;
@@ -441,13 +465,78 @@ function setCam(k: string) {
   curCam = k;
   const a = (st.slope * Math.PI) / 180, asp = canvas.clientWidth / Math.max(1, canvas.clientHeight), vh = 2 * Math.tan(cam.fov / 2);
   const fit = Math.max(boardH / vh, boardW / (vh * asp)) * 1.12;
-  cam.target = new Vector3(0, 0, 0);
-  if (k === "normal") { cam.alpha = -Math.PI / 2; cam.beta = a; cam.radius = fit; }
-  else if (k === "side") { cam.alpha = Math.PI; cam.beta = Math.PI / 2 - 0.04; cam.radius = Math.max(boardH * 1.6, 3); }
-  else if (k === "top") { cam.alpha = -Math.PI / 2; cam.beta = 0.12; cam.radius = fit; }
-  else if (built.arc) { cam.alpha = -Math.PI / 2 - 0.62; cam.beta = Math.min(1.2, a + 0.62); cam.radius = fit * 1.28; }       // 비탈이 잘 보이게 낮은 시점
-  else { cam.alpha = -Math.PI / 2 - 0.42; cam.beta = Math.min(1.1, a + 0.32); cam.radius = fit * (1.05 + 0.12 * Math.min(2, Math.max(0, boardW / boardH - 1.4))); }   // 옆으로 넓은 판은 비스듬히 볼 때 가장자리가 잘리지 않게 조금 물러난다
+  if (VERT) {
+    // 세로 경주로: 블록의 가운데를 보고, ‘옆에서’ = 곡선 옆모습이 그대로 보이는 앞면
+    const yc = (VERT.yBase + boardH - 0.5 + VERT.yBase) / 2 + off.y;
+    cam.target = new Vector3(0, yc, -VERT.front / 2);
+    if (k === "side") { cam.alpha = -Math.PI / 2; cam.beta = Math.PI / 2 - 0.02; cam.radius = fit; }
+    else if (k === "normal") { cam.alpha = -Math.PI / 2 + 0.75; cam.beta = 1.15; cam.radius = fit * 1.15; }
+    else if (k === "top") { cam.alpha = -Math.PI / 2; cam.beta = 0.15; cam.radius = fit; }
+    else { cam.alpha = -Math.PI / 2 - 0.62; cam.beta = 0.72; cam.radius = fit * 1.12; }
+  } else {
+    cam.target = new Vector3(0, 0, 0);
+    if (k === "normal") { cam.alpha = -Math.PI / 2; cam.beta = a; cam.radius = fit; }
+    else if (k === "side") { cam.alpha = Math.PI; cam.beta = Math.PI / 2 - 0.04; cam.radius = Math.max(boardH * 1.6, 3); }
+    else if (k === "top") { cam.alpha = -Math.PI / 2; cam.beta = 0.12; cam.radius = fit; }
+    else if (built.arc) { cam.alpha = -Math.PI / 2 - 0.62; cam.beta = Math.min(1.2, a + 0.62); cam.radius = fit * 1.28; }       // 비탈이 잘 보이게 낮은 시점
+    else { cam.alpha = -Math.PI / 2 - 0.42; cam.beta = Math.min(1.1, a + 0.32); cam.radius = fit * (1.05 + 0.12 * Math.min(2, Math.max(0, boardW / boardH - 1.4))); }   // 옆으로 넓은 판은 비스듬히 볼 때 가장자리가 잘리지 않게 조금 물러난다
+  }
   document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
+}
+
+/* ── 세로 경주로: 곡선 하나 = 홈을 판 블록 하나 ──
+ *  옆면(앞 · 뒤)은 바닥에서 곡선(+턱)까지 채운 면, 위는 턱 · 안쪽 벽 · 홈 바닥. B 뒤로는 평평한 주로가 이어진다. */
+const RUNOUT = 0.9;
+function vTrack(path: P.Path, h0: number, h1: number, yBase: number, color: string, i: number) {
+  const trackM = mat("trackM", "#e6eef6", { spec: 0.25 }); trackM.backFaceCulling = false;
+  const grooveM = mat("grooveM", "#b8cadc", { spec: 0.15, emissive: 0.35 }); grooveM.backFaceCulling = false;
+  const pts = thin(path, 320).slice();
+  const e = pts[pts.length - 1];
+  for (let k = 1; k <= 12; k++) pts.push({ x: e.x + (RUNOUT * k) / 12, y: e.y });
+  const nrm = pts.map((_, k) => { const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], L = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: -(b.y - a.y) / L, y: (b.x - a.x) / L }; });
+  const up = pts.map((p, k) => ({ x: p.x + nrm[k].x * LIP, y: p.y + nrm[k].y * LIP }));
+  const at = (arr: P.V2[], h: number) => arr.map(p => L3(p.x, p.y, h));
+  const base = up.map(p => ({ x: p.x, y: yBase }));
+  const mk = (name: string, paths: Vector3[][], m: StandardMaterial) => {
+    const r = MeshBuilder.CreateRibbon(name, { pathArray: paths, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    r.parent = root; r.material = m; r.receiveShadows = true; r.isPickable = false; return r;
+  };
+  const a0 = h0 + WALL, a1 = h1 - WALL;
+  mk("lip", [at(up, h0), at(up, a0)], trackM); mk("lip", [at(up, a1), at(up, h1)], trackM);
+  mk("wall", [at(up, a0), at(pts, a0)], grooveM); mk("wall", [at(pts, a1), at(up, a1)], grooveM);
+  mk("floor", [at(pts, a0), at(pts, a1)], grooveM);
+  mk("side", [at(base, h0), at(up, h0)], trackM); mk("side", [at(base, h1), at(up, h1)], trackM);
+  const cap = (k: number) => mk("cap", [[L3(base[k].x, base[k].y, h0), L3(base[k].x, base[k].y, h1)], [L3(up[k].x, up[k].y, h0), L3(up[k].x, up[k].y, h1)]], trackM);
+  cap(0); cap(pts.length - 1);
+  // 홈 바닥 가운데 색 띠 (어느 곡선인지)
+  const lm = mat("laneStripe" + i, color, { emissive: 0.45, spec: 0 });
+  const hc = (h0 + h1) / 2, st2 = tube("stripe", pts.map((p, k) => L3(p.x + nrm[k].x * 0.002, p.y + nrm[k].y * 0.002, hc)), 0.004, lm);
+  st2.scaling.z = 1; glow.addExcludedMesh(st2);
+  // 앞쪽 옆면에 곡선 색으로 옆모습 선
+  for (const hh of [h0 - 0.002, h1 + 0.002]) tube("profile", pts.map((p, k) => L3(up[k].x, up[k].y, hh)), 0.004, lm);
+}
+function finishBanner(x: number, y: number, color: string) {
+  const V = VERT!, top = y + 0.95, yb = V.yBase;
+  const pm = mat("postM", "#8a3a2a", { spec: 0.4 });
+  for (const h of [-0.05, V.front + 0.05]) {
+    const post = MeshBuilder.CreateCylinder("post", { diameter: 0.025, height: top - yb + 0.06 }, scene); post.parent = root;
+    post.position = L3(x + 0.03, (top + yb) / 2, h); post.material = pm; shadows.addShadowCaster(post);
+  }
+  const ban = MeshBuilder.CreatePlane("banner", { width: V.front + 0.1, height: 0.24 }, scene); ban.parent = root;
+  ban.rotation.y = Math.PI / 2; ban.position = L3(x + 0.03, top - 0.14, V.front / 2);
+  const bt = new DynamicTexture("bannerT", { width: 1024, height: 240 }, scene, true), c = bt.getContext() as CanvasRenderingContext2D;
+  c.fillStyle = "#ffffff"; c.fillRect(0, 0, 1024, 240);
+  for (let a = 0; a < 64; a++) for (let b = 0; b < 2; b++) { c.fillStyle = (a + b) % 2 ? "#111" : "#fff"; c.fillRect(a * 16, b * 16, 16, 16); c.fillRect(a * 16, 208 + b * 16, 16, 16); }
+  c.fillStyle = "#1a2b3c"; c.font = "bold 120px 'Noto Sans KR', system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("🏁 결승 B", 512, 124);
+  bt.update();
+  const bm = new StandardMaterial("bannerM", scene); bm.diffuseTexture = bt; bm.backFaceCulling = false; bm.emissiveColor = new Color3(0.35, 0.35, 0.35); ban.material = bm;
+  // 홈마다 보라 결승선 (B 바로 뒤 평평한 바닥)
+  const lm = mat("finLine", "#9b2fd4", { emissive: 0.5 }); lm.disableLighting = true;
+  for (let k = 0; k < Math.round(V.front / V.laneW); k++) {
+    const hc = V.laneW * (k + 0.5), bx = MeshBuilder.CreateBox("finLine", { width: 0.018, height: 0.004, depth: V.laneW - 2 * WALL }, scene);
+    bx.parent = root; bx.position = L3(x + 0.03, y + 0.003, hc); bx.material = lm;
+  }
+  return { set(k: number, col?: string) { bm.emissiveColor = C3(col ?? color).scale(0.25 + 0.5 * k); lm.emissiveColor = C3("#c45cff").scale(0.4 + 0.6 * k); } };
 }
 $("cams").innerHTML = CAMS.map(c => `<button type="button" data-k="${c[0]}">${c[1]}</button>`).join("");
 $("cams").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (b) { camTouched = true; setCam(b.dataset.k!); } });
@@ -462,7 +551,7 @@ $("tabs").addEventListener("click", e => {
 });
 function controls() {
   const d: SceneDef = SCENES[st.tab], p = st.params[st.tab], box = $("controls");
-  let h = d.geo ? "" : `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
+  let h = d.geo || d.vertical ? "" : `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
   const checks: string[] = [], btns: string[] = [];
   for (const c of d.controls) {
     if (c.kind === "button") { btns.push(`<button type="button" class="act" data-act="${c.key}"${c.note ? ` title="${c.note}"` : ""}>${c.label}</button>`); continue; }

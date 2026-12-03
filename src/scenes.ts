@@ -61,6 +61,8 @@ export interface SceneDef {
   build(p: Params, g: number): Built;
   /** 공이 구르지 않는 기하 장면: 비탈 기울기 · 공의 운동 · 스트로보 · 소리 조작을 숨긴다 */
   geo?: boolean;
+  /** 세로 경주로: 곡선마다 홈을 판 블록을 세워 나란히 붙인다 (중력 g 그대로, 비탈 기울기 없음) */
+  vertical?: boolean;
   /** 버튼 동작. rebuild(keepCam) 로 장면을 다시 만든다 */
   actions?: Record<string, (p: Params, g: number, rebuild: (keepCam?: boolean) => void) => void>;
 }
@@ -179,9 +181,9 @@ function raceLanes(W: number, H: number, eps: number, show: (k: string) => boole
 }
 
 const race: SceneDef = {
-  id: "race", icon: "🏁", tab: "② 사이클로이드 경주",
+  id: "race", icon: "🏁", tab: "② 사이클로이드 경주", vertical: true,
   title: "사이클로이드와 다른 곡선들의 경주",
-  sub: "한 비탈면 위에서 같은 A 에서 같은 B 로 가는 여러 곡선 홈. 출발 막대가 들리면 공들이 동시에 출발한다. 처음에는 공들이 1번 장면처럼 한 원 위에 놓이지만(출발 방향의 직선을 따르므로), 곡선이 휘면서 원이 깨진다. 끝까지 가장 먼저 결승 고리에 닿는 것은 언제나 사이클로이드다. 사이클로이드를 조금 휜 ‘변형 사이클로이드’는 어느 쪽으로 휘든 늦어진다.",
+  sub: "곡선마다 홈을 판 경주로 블록을 세워 나란히 붙였다. 같은 높이의 A 에서 같은 B 로 가는 여러 곡선 홈. 출발 막대가 들리면 공들이 동시에 출발한다. 처음에는 공들이 1번 장면처럼 한 원 위에 놓이지만(출발 방향의 직선을 따르므로), 곡선이 휘면서 원이 깨진다. 끝까지 가장 먼저 결승 고리에 닿는 것은 언제나 사이클로이드다. 사이클로이드를 조금 휜 ‘변형 사이클로이드’는 어느 쪽으로 휘든 늦어진다.",
   chain: ["출발 막대 들림", "처음: 접선 = 직선 → 원 위", "곡률 때문에 원이 깨짐", "휘면 늦어짐 T(ε)", "사이클로이드 1위"],
   params: { k: 1.2, eps: 0.3, cyc: true, line: true, arc: true, steep: true, gentle: true, bent: true, dirs: true },
   controls: [
@@ -206,7 +208,7 @@ const race: SceneDef = {
 <li><b>급강하 곡선</b>: 처음에 거의 수직으로 떨어져 빨리 빨라지지만, 바닥에서 너무 먼 길을 간다</li>
 <li><b>원호</b>: 사이클로이드와 비슷하지만 조금 느리다</li>
 <li><b>완만한 출발 곡선</b>: 처음에 천천히 출발해 가장 느리다</li></ul>
-<p class="note">판의 기울기 α, 구름/미끄러짐은 모든 곡선에 같은 비율(g′)로 들어가므로 순위와 곡선 모양은 바뀌지 않고 시간만 1/√g′ 에 비례해 바뀐다. (공 반지름이 곡선 휘어짐보다 아주 작다고 본다)</p>`,
+<p class="note">경주로는 수직으로 서 있으므로 중력 g 가 그대로 작용한다(구르면 × 5/7). 구름/미끄러짐은 모든 곡선에 같은 비율로 들어가 순위는 바뀌지 않는다. 노란 원은 앞면에 그린 옆모습 — 옆에서 보면 공들이 처음에 그 원 위에 놓인다. (공 반지름이 곡선 휘어짐보다 아주 작다고 본다)</p>`,
   build(p, g) {
     const H = 2, k = p.k as number, W = k * H, eps = p.eps as number;
     const lanes = raceLanes(W, H, eps, key => p[key] as boolean);
