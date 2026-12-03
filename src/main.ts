@@ -36,7 +36,8 @@ const st = {
   params: SCENES.map(s => ({ ...s.params })) as Params[],
 };
 const SIN = () => (SCENES[st.tab]?.vertical ? 1 : Math.sin((st.slope * Math.PI) / 180));
-const G_EFF = () => P.G * SIN() * (st.rolling ? 5 / 7 : 1);
+const SLIDE = () => !!SCENES[st.tab]?.slide?.(st.params[st.tab]);
+const G_EFF = () => P.G * SIN() * (st.rolling && !SLIDE() ? 5 / 7 : 1);
 // 공은 판 크기(낙차 2 m)에 비해 작게, 홈은 공 양옆 아래를 받치는 가는 두 줄
 const BALL_R = 0.032, RAIL_R = 0.0055, RAIL_GAP = BALL_R * 0.78;
 const STROBE = 0.1;
@@ -172,7 +173,7 @@ function build(keepCam = false) {
     if (!railM.has(d.color)) railM.set(d.color, mat("rail" + i, d.color, { spec: 0.8, emissive: 0.15 }));
     const h = VERT ? VERT.laneW * (built.lanes.length - 0.5 - i) : BALL_R;      // 첫 곡선(사이클로이드)이 맨 앞
     if (VERT) vTrack(d.path, h - VERT.laneW / 2, h + VERT.laneW / 2, VERT.yBase, d.color, i);
-    else if (!seen.has(d.path)) {
+    else if (!d.noTrack && !seen.has(d.path)) {
       seen.add(d.path);
       if (built.arc) {
         // 비탈길 위의 곧은 길: 납작한 길바닥 + 가운데 색 선 (공의 중심이 이 선 위를 지난다)
@@ -263,6 +264,11 @@ function build(keepCam = false) {
       const m = mat("gateM", color, { spec: 0.6 }); b.material = m; shadows.addShadowCaster(b);
       const base = L3((x0 + x1) / 2, y, 0.015);
       return { lift(v) { b.position = base.add(new Vector3(0, 0, -0.4 * v)); m.alpha = 1 - v; b.setEnabled(v < 0.99); } };
+    },
+    band(pts, yTop, color, alpha = 1) {
+      const m = mat("bandM", color, { alpha, emissive: 0.25, spec: 0 }); m.backFaceCulling = false;
+      const r = MeshBuilder.CreateRibbon("band", { pathArray: [pts.map(p => L3(p.x, p.y, 0.004)), pts.map(p => L3(p.x, yTop, 0.004))], sideOrientation: Mesh.DOUBLESIDE }, scene);
+      r.parent = root; r.material = m; r.isPickable = false; r.receiveShadows = true; glow.addExcludedMesh(r); return r;
     },
     poly(n, color, o = {}) {
       const r = o.r ?? 0.006, z = o.z ?? r, m = mat("polyM", color, { alpha: o.alpha, emissive: 0.8 }); m.disableLighting = true;
@@ -390,7 +396,7 @@ function render(t: number) {
     l.ball.position = p;
     // 판 위를 미끄러짐 없이 구른다: 회전축 = 법선 × 진행 방향, 각 = Δs / R
     const ds = s - l.lastS; l.lastS = s;
-    if (st.rolling && Math.abs(ds) > 1e-7) {
+    if (st.rolling && !l.noTrack && Math.abs(ds) > 1e-7) {
       const axis = VERT ? new Vector3(0, 0, -1) : Vector3.Cross(UP, new Vector3(q.tx, q.ty, 0)).normalize();
       l.ball.rotationQuaternion = Quaternion.RotationAxis(axis, ds / BALL_R).multiply(l.ball.rotationQuaternion!);
     }
@@ -563,7 +569,7 @@ function controls() {
     const notes = d.controls.filter(c => c.kind === "button" && c.note).map(c => (c as { note: string }).note);
     h += `<div class="acts">${btns.join("")}</div>${notes.length ? `<small class="act-note">${notes.join(" · ")}</small>` : ""}`;
   }
-  if (!d.geo) h += `<div class="sel"><label for="g-mode">공의 운동</label><select id="g-mode"><option value="roll" ${st.rolling ? "selected" : ""}>구른다 (속이 찬 공, × 5/7)</option><option value="slide" ${!st.rolling ? "selected" : ""}>미끄러진다 (마찰 없음)</option></select></div>`;
+  if (!d.geo && !SLIDE()) h += `<div class="sel"><label for="g-mode">공의 운동</label><select id="g-mode"><option value="roll" ${st.rolling ? "selected" : ""}>구른다 (속이 찬 공, × 5/7)</option><option value="slide" ${!st.rolling ? "selected" : ""}>미끄러진다 (마찰 없음)</option></select></div>`;
   h += `<div class="checks">
     ${d.geo ? "" : `<label class="check"><input type="checkbox" id="g-strobe" ${st.strobe ? "checked" : ""}>스트로보 잔상 (0.1 s 마다)</label>`}
     <label class="check"><input type="checkbox" id="g-tags" ${st.tags ? "checked" : ""}>이름표</label>
@@ -575,7 +581,7 @@ function controls() {
   }));
   box.querySelectorAll<HTMLInputElement>("input[data-k]").forEach(inp => inp.addEventListener("input", () => {
     const k = inp.dataset.k!, c = d.controls.find(x => x.key === k)!;
-    if (inp.type === "checkbox") p[k] = inp.checked;
+    if (inp.type === "checkbox") { p[k] = inp.checked; if (d.slide) { camTouched = false; build(); controls(); setPlaying(true); return; } }
     else { p[k] = +inp.value; if (c.kind === "slider") { $("o-" + k).textContent = c.fmt(+inp.value); const n = document.getElementById("n-" + k) as HTMLInputElement | null; if (n) n.value = inp.value; } }
     build(); setPlaying(true);
   }));

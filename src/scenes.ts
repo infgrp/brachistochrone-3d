@@ -17,7 +17,9 @@ export interface Handles {
   clamp(p: P.V2): P.V2;
 }
 
-export interface LaneDef { key: string; name: string; color: string; path: P.Path; s0?: number; tag?: boolean; loop?: boolean }
+export interface LaneDef { key: string; name: string; color: string; path: P.Path; s0?: number; tag?: boolean; loop?: boolean;
+  /** 홈(레일)을 그리지 않는다 · 공이 돌지 않는다 (실에 매단 추) */
+  noTrack?: boolean }
 export interface RunInfo { lane: LaneDef; run: P.Run; dev: number }
 export interface Mark { text: string; x: number; y: number; cls?: string }
 
@@ -31,6 +33,8 @@ export interface Kit {
   /** 출발 막대: lift 0 → 1 이면 판에서 들려 사라진다 */
   gate(x0: number, x1: number, y: number, color: string): { lift(v: number): void };
   /** 움직이는 선분 · 꺾은선 (점 개수 n 고정) */
+  /** 곡선 위쪽을 yTop 까지 채운 띠 (진자의 뺨) */
+  band(pts: P.V2[], yTop: number, color: string, alpha?: number): unknown;
   poly(n: number, color: string, o?: { r?: number; alpha?: number; z?: number }): { set(pts: P.V2[]): void; show(v: boolean): void };
   /** 움직이는 이름표 */
   tag(text: string, cls?: string): { set(x: number, y: number, text?: string): void; show(v: boolean): void };
@@ -63,6 +67,8 @@ export interface SceneDef {
   geo?: boolean;
   /** 세로 경주로: 곡선마다 홈을 판 블록을 세워 나란히 붙인다 (중력 g 그대로, 비탈 기울기 없음) */
   vertical?: boolean;
+  /** 이 매개변수일 때는 구르지 않고 미끄러지는 것으로 (실에 매단 추) */
+  slide?: (p: Params) => boolean;
   /** 버튼 동작. rebuild(keepCam) 로 장면을 다시 만든다 */
   actions?: Record<string, (p: Params, g: number, rebuild: (keepCam?: boolean) => void) => void>;
 }
@@ -362,32 +368,67 @@ const dip: SceneDef = {
 const tauto: SceneDef = {
   id: "tauto", icon: "⏱", tab: "④ 등시곡선 (덤)",
   title: "사이클로이드는 등시곡선이기도 하다",
-  sub: "비탈면 위에 판 사이클로이드 그릇의 서로 다른 높이(왼쪽 · 오른쪽)에서 공을 동시에 놓으면, 높이와 상관없이 모두 같은 순간에 바닥의 한 점에서 만난다 (하위헌스, 1673). 높은 곳의 공은 길이 길지만 더 가파르게 가속한다. (시뮬레이션에서는 공끼리 부딪치지 않고 서로 지나간다)",
+  sub: "비탈면 위에 판 사이클로이드 그릇의 서로 다른 높이(왼쪽 · 오른쪽)에서 공을 동시에 놓으면, 높이와 상관없이 모두 같은 순간에 바닥의 한 점에서 만난다 (하위헌스, 1673). ‘하위헌스 진자’를 켜면 사이클로이드 뺨 사이에 길이 4r 인 실로 매단 추들이 같은 일을 한다 — 진폭이 달라도 주기가 같다. (공 · 추끼리는 부딪치지 않고 서로 지나간다)",
+  slide: p => !!p.pend,
   chain: ["다른 높이에서 출발", "가파를수록 더 가속", "바닥에 동시 도착", "주기도 진폭과 무관"],
-  params: { r: 1 },
-  controls: [{ kind: "slider", key: "r", label: "구름원 반지름 r (그릇 크기)", min: 0.6, max: 1.4, step: 0.05, fmt: v => `${v.toFixed(2)} m`, note: "바닥 도착 시간 π √(r/g′) 은 r 로만 정해진다" }],
+  params: { r: 1, pend: false },
+  controls: [{ kind: "slider", key: "r", label: "구름원 반지름 r (그릇 크기)", min: 0.6, max: 1.4, step: 0.05, fmt: v => `${v.toFixed(2)} m`, note: "바닥 도착 시간 π √(r/g′) 은 r 로만 정해진다" },
+    { kind: "check", key: "pend", label: "하위헌스 진자 (사이클로이드 뺨 + 실 길이 4r)", color: "#e0262f" }],
   explain: `
 <h3>왜 동시에 도착할까?</h3>
 <p>바닥에서 잰 호의 길이를 u 라 하면 사이클로이드에서 높이는 <span class="key">h = u² / (8r)</span>. 접선 방향 운동방정식이</p>
 <span class="eq">u″ = −g′ dh/du = −(g′ / 4r) · u<small>진폭과 상관없이 정확한 단진동</small></span>
 <p>이 되어, 어디서 놓든 주기 <span class="key">4π √(r / g′)</span>, 바닥까지 <span class="key">π √(r / g′)</span> 가 걸린다. 그래서 하위헌스는 사이클로이드 진자로 정확한 시계를 만들려 했다.</p>
-<p class="note">원 모양 그릇(보통 진자)에서는 높이 놓을수록 주기가 조금 길어진다.</p>`,
+<h3>하위헌스 진자</h3>
+<p>실 끝의 추가 사이클로이드를 따라가게 하려면 실이 휘어야 한다. 하위헌스는 매다는 점 양옆에 <b>사이클로이드 모양의 뺨</b>(노란 부분)을 대었다. 추가 흔들리면 실이 한쪽 뺨을 감았다 풀리는데, 길이 4r 인 실이 뺨 x = r(φ + sin φ), y = r(1 − cos φ) 에서 풀려 나가며 그리는 곡선(신개선)이 바로</p>
+<span class="eq">x = r(φ − sin φ),  y = −r(1 − cos φ)<small>뺨과 같은 크기의 사이클로이드 — 사이클로이드의 신개선은 다시 사이클로이드</small></span>
+<p>그래서 추는 사이클로이드 그릇 위의 공과 똑같이 움직이고, 진폭이 얼마든 <span class="key">주기 4π √(r / g′)</span> 이 같다. 실은 매다는 점에서 뺨을 따라 감긴 부분과 곧게 뻗은 부분으로 나뉘고, 곧은 부분은 추가 가는 길에 늘 수직(법선)이다.</p>
+<p class="note">원 모양 그릇(보통 진자)에서는 높이 놓을수록 주기가 조금 길어진다. 진자 모드에서는 추가 구르지 않으므로 g′ = g sin α (판 방향 중력)이다.</p>`,
   build(p, g) {
     const r = p.r as number, path = P.cycloidR(r, 2 * PI, 4000);
     const phis = [0.35, 2 * PI - 0.75, 1.25, 2 * PI - 1.8, 2.45];          // 왼쪽 · 오른쪽에서 번갈아 놓는다
     const cols = ["#ff4d6d", "#ff9f40", "#ffc21a", "#22c08a", "#3f8cff"];
-    const lanes: LaneDef[] = phis.map((ph, i) => ({ key: "b" + i, name: `${i + 1}번 공`, color: cols[i], path, s0: 4 * r * (1 - Math.cos(ph / 2)), tag: true, loop: true }));
+    const pend = !!p.pend;
+    const pp = pend ? [0.5, 1.45, 2 * PI - 0.95] : phis, pc = pend ? ["#2f5bff", "#e0262f", "#16a36b"] : cols;
+    const lanes: LaneDef[] = pp.map((ph, i) => ({ key: "b" + i, name: pend ? `${i + 1}번 추` : `${i + 1}번 공`, color: pc[i], path, s0: 4 * r * (1 - Math.cos(ph / 2)), tag: true, loop: true, noTrack: pend }));
     const Tq = PI * Math.sqrt(r / g);
+    // 뺨(축폐선) E(ψ) = (r(ψ + sin ψ), r(1 − cos ψ)) — 매다는 점은 ψ = π 인 (πr, 2r)
+    const E = (ps: number): P.V2 => ({ x: r * (ps + Math.sin(ps)), y: r * (1 - Math.cos(ps)) });
+    const C = (ph: number): P.V2 => ({ x: r * (ph - Math.sin(ph)), y: -r * (1 - Math.cos(ph)) });
+    const yTop = 2 * r + 0.28;
     return {
       lanes, tEnd: 4 * Tq,
-      extras(kit) { kit.line([{ x: PI * r, y: -2 * r - 0.25 }, { x: PI * r, y: 0.2 }], "#d94a5a", { r: 0.004, alpha: 0.7 }); },
+      ...(pend ? { bounds: { x0: -0.35, x1: 2 * PI * r + 0.35, y0: -2 * r - 0.4, y1: yTop + 0.1 }, cam: "normal" } : {}),
+      extras(kit) {
+        kit.line([{ x: PI * r, y: -2 * r - 0.25 }, { x: PI * r, y: pend ? -0.05 : 0.2 }], "#d94a5a", { r: 0.004, alpha: 0.7 });
+        if (!pend) return;
+        const cheek = Array.from({ length: 201 }, (_, i) => E((i / 200) * 2 * PI));
+        kit.band(cheek, yTop, "#f7d76a", 1);
+        kit.line(cheek, "#3a3a3a", { r: 0.005, z: 0.012 });
+        kit.line([{ x: -0.3, y: yTop }, { x: 2 * PI * r + 0.3, y: yTop }], "#3a3a3a", { r: 0.008, z: 0.012 });
+        kit.line(Array.from({ length: 201 }, (_, i) => C((i / 200) * 2 * PI)), "#55636f", { r: 0.0045, z: 0.006 });
+        kit.dot(PI * r, 2 * r, "#222222", 0.04);
+        const N = 48, strings = lanes.map(l => kit.poly(N, l.color, { r: 0.0055, z: 0.032 }));
+        return (t, rr) => {
+          rr.forEach((x, i) => {
+            const s = P.sAt(x.run, t), ph = 2 * Math.acos(Math.max(-1, Math.min(1, 1 - s / (4 * r))));
+            // 감긴 부분: ψ = π → φ 의 뺨, 곧은 부분: E(φ) → 추
+            let pe = ph; if (Math.abs(pe - PI) < 2e-3) pe = PI + (pe < PI ? -2e-3 : 2e-3);
+            const k = 30, pts: P.V2[] = [];
+            for (let j = 0; j < k; j++) pts.push(E(PI + ((pe - PI) * j) / (k - 1)));
+            const e = pts[pts.length - 1], b = C(ph);
+            for (let j = 1; j <= N - k; j++) pts.push({ x: e.x + ((b.x - e.x) * j) / (N - k), y: e.y + ((b.y - e.y) * j) / (N - k) });
+            strings[i].set(pts);
+          });
+        };
+      },
       readouts(t, rr) {
         const n = Math.floor(t / (2 * Tq) + 0.5), next = (2 * n + 1) * Tq;
         const atBottom = Math.abs(((t - Tq) % (2 * Tq) + 2 * Tq) % (2 * Tq)) < 0.015 || Math.abs((((t - Tq) % (2 * Tq)) + 2 * Tq) % (2 * Tq) - 2 * Tq) < 0.015;
         const xs = rr.map(x => P.at(x.lane.path, P.sAt(x.run, t)).x - PI * r);
         const spread = Math.max(...xs) - Math.min(...xs);
         return [["시각 t", `${f3(t)} s`], ["바닥 도착 π√(r/g′)", `${f3(Tq)} s`, "good"], ["주기 4π√(r/g′)", `${f3(4 * Tq)} s`], ["다음 바닥 도착", `${f3(next)} s`],
-          ["공들의 수평 위치 차이", atBottom ? "0 — 모두 바닥!" : `${(spread * 100).toFixed(1)} cm`, atBottom ? "good" : undefined]];
+          [pend ? "추들의 수평 위치 차이" : "공들의 수평 위치 차이", atBottom ? "0 — 모두 바닥!" : `${(spread * 100).toFixed(1)} cm`, atBottom ? "good" : undefined]];
       },
       graph(c, w, h, t, rr) {
         const A = axes(c, w, h), tM = 4 * Tq, X = (tt: number) => A.L + (tt / tM) * (A.R - A.L), Y = (v: number) => (A.T + A.B) / 2 - (v / (PI * r)) * (A.B - A.T) / 2;
@@ -398,7 +439,8 @@ const tauto: SceneDef = {
         c.fillStyle = "rgba(220,240,255,.75)"; c.textAlign = "center"; c.fillText("T/4", X(Tq), A.B + 13); c.fillText("3T/4", X(3 * Tq), A.B + 13);
         c.textAlign = "right"; c.fillText("바닥", A.L - 6, Y(0));
       },
-      marks: [{ text: "바닥", x: PI * r, y: -2 * r - 0.22, cls: "mark" }],
+      marks: pend ? [{ text: "바닥", x: PI * r, y: -2 * r - 0.22, cls: "mark" }, { text: "매다는 점", x: PI * r, y: 2 * r + 0.14, cls: "mark" }, { text: "사이클로이드 뺨", x: 0.55 * r, y: 1.6 * r, cls: "mark" }]
+        : [{ text: "바닥", x: PI * r, y: -2 * r - 0.22, cls: "mark" }],
       note: "가로: 시간, 세로: 바닥으로부터 수평 위치. 진폭은 달라도 모든 선이 같은 순간에 0(바닥)을 지난다",
     };
   },
