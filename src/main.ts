@@ -147,7 +147,7 @@ function build(keepCam = false) {
     shadows.addShadowCaster(w);
   }
   // 기울기 표시: 왼쪽 받침의 아래 모서리에 각 α
-  { const x = -(bw / 2 + 0.07), R = Math.min(0.6, (high.z - low.z) * 0.35), pts: Vector3[] = [];
+  if (!SCENES[st.tab].geo) { const x = -(bw / 2 + 0.07), R = Math.min(0.6, (high.z - low.z) * 0.35), pts: Vector3[] = [];
     for (let i = 0; i <= 24; i++) { const a = (i / 24) * alpha; pts.push(new Vector3(x, low.y + R * Math.sin(a), low.z + R * Math.cos(a))); }
     const arc = MeshBuilder.CreateTube("angleArc", { path: pts, radius: 0.012 }, scene); const am = mat("arcM", "#ffd84a", { emissive: 0.9 }); am.disableLighting = true; arc.material = am;
     const el = document.createElement("div"); el.className = "tag val"; el.textContent = `α = ${st.slope}°`; $("tags").appendChild(el);
@@ -242,6 +242,21 @@ function build(keepCam = false) {
       const base = L3((x0 + x1) / 2, y, 0.015);
       return { lift(v) { b.position = base.add(new Vector3(0, 0, -0.4 * v)); m.alpha = 1 - v; b.setEnabled(v < 0.99); } };
     },
+    poly(n, color, o = {}) {
+      const r = o.r ?? 0.006, z = o.z ?? r, m = mat("polyM", color, { alpha: o.alpha, emissive: 0.8 }); m.disableLighting = true;
+      const path = (pts: P.V2[]) => Array.from({ length: n }, (_, i) => { const q = pts[Math.min(pts.length - 1, Math.round((i * (pts.length - 1)) / Math.max(1, n - 1)))]; return L3(q.x, q.y, z); });
+      const t = MeshBuilder.CreateTube("poly", { path: Array.from({ length: n }, (_, i) => L3(i * 1e-3, 0, z)), radius: r, tessellation: 8, updatable: true }, scene);
+      t.material = m; t.parent = root; t.isPickable = false; t.alwaysSelectAsActiveMesh = true; glow.addExcludedMesh(t);
+      return {
+        set(pts) { if (pts.length < 2) { t.setEnabled(false); return; } t.setEnabled(true); MeshBuilder.CreateTube("poly", { path: path(pts), instance: t }); },
+        show(v) { t.setEnabled(v); },
+      };
+    },
+    tag(text, cls = "mark") {
+      const el = document.createElement("div"); el.className = "tag " + cls; el.textContent = text; $("tags").appendChild(el);
+      const me = { el, p: L3(0, 0, 0.06) }; markEls.push(me);
+      return { set(x, y, tx) { me.p = L3(x, y, 0.06); if (tx !== undefined && el.textContent !== tx) el.textContent = tx; }, show(v) { el.classList.toggle("hide", !v); } };
+    },
   };
   extraTick = built.extras?.(kit, g);
 
@@ -261,7 +276,7 @@ function build(keepCam = false) {
   }
 
   // 사진기
-  if (!keepCam) setCam(curCam);
+  if (!keepCam) setCam(built.cam && !camTouched ? built.cam : curCam);
 
   // 패널
   const d = SCENES[st.tab];
@@ -396,7 +411,7 @@ function render(t: number) {
 }
 let lastInfo: RunInfo[] = [], panelDirty = true, panelClock = 0;
 function drawPanel() {
-  const rows: [string, string, string?][] = [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`], ...built.readouts(st.t, lastInfo, G_EFF())];
+  const rows: [string, string, string?][] = [...(SCENES[st.tab].geo ? [] : [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`] as [string, string]]), ...built.readouts(st.t, lastInfo, G_EFF())];
   $("readouts").innerHTML = rows.map(([k, v, c], i) => `<div class="ro ${c ?? ""} ${i === 0 ? "wide" : ""}"><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("graph").style.height = `${built.graphH ?? 220}px`;
   const gc = $<HTMLCanvasElement>("graph"), dpr = Math.min(2, devicePixelRatio || 1), w = gc.clientWidth, h = gc.clientHeight;
@@ -420,7 +435,7 @@ function placeTags() {
 }
 
 /* ── 사진기 시점 ── */
-let curCam = "oblique";
+let curCam = "oblique", camTouched = false;
 const CAMS: [string, string][] = [["oblique", "비스듬히"], ["side", "옆에서 (비탈면 하나)"], ["normal", "비탈면 정면"], ["top", "위에서"]];
 function setCam(k: string) {
   curCam = k;
@@ -435,7 +450,7 @@ function setCam(k: string) {
   document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
 }
 $("cams").innerHTML = CAMS.map(c => `<button type="button" data-k="${c[0]}">${c[1]}</button>`).join("");
-$("cams").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (b) setCam(b.dataset.k!); });
+$("cams").addEventListener("click", e => { const b = (e.target as HTMLElement).closest("button"); if (b) { camTouched = true; setCam(b.dataset.k!); } });
 
 /* ── 탭 · 조작 ── */
 function tabs() {
@@ -443,11 +458,11 @@ function tabs() {
 }
 $("tabs").addEventListener("click", e => {
   const b = (e.target as HTMLElement).closest("button"); if (!b) return;
-  st.tab = +b.dataset.i!; location.hash = SCENES[st.tab].id; tabs(); controls(); build(); setPlaying(true);
+  st.tab = +b.dataset.i!; location.hash = SCENES[st.tab].id; camTouched = false; if (!SCENES[st.tab].id.startsWith("tan") && curCam === "normal") curCam = "oblique"; tabs(); controls(); build(); setPlaying(true);
 });
 function controls() {
   const d: SceneDef = SCENES[st.tab], p = st.params[st.tab], box = $("controls");
-  let h = `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
+  let h = d.geo ? "" : `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
   const checks: string[] = [], btns: string[] = [];
   for (const c of d.controls) {
     if (c.kind === "button") { btns.push(`<button type="button" class="act" data-act="${c.key}"${c.note ? ` title="${c.note}"` : ""}>${c.label}</button>`); continue; }
@@ -459,12 +474,12 @@ function controls() {
     const notes = d.controls.filter(c => c.kind === "button" && c.note).map(c => (c as { note: string }).note);
     h += `<div class="acts">${btns.join("")}</div>${notes.length ? `<small class="act-note">${notes.join(" · ")}</small>` : ""}`;
   }
-  h += `<div class="sel"><label for="g-mode">공의 운동</label><select id="g-mode"><option value="roll" ${st.rolling ? "selected" : ""}>구른다 (속이 찬 공, × 5/7)</option><option value="slide" ${!st.rolling ? "selected" : ""}>미끄러진다 (마찰 없음)</option></select></div>`;
+  if (!d.geo) h += `<div class="sel"><label for="g-mode">공의 운동</label><select id="g-mode"><option value="roll" ${st.rolling ? "selected" : ""}>구른다 (속이 찬 공, × 5/7)</option><option value="slide" ${!st.rolling ? "selected" : ""}>미끄러진다 (마찰 없음)</option></select></div>`;
   h += `<div class="checks">
-    <label class="check"><input type="checkbox" id="g-strobe" ${st.strobe ? "checked" : ""}>스트로보 잔상 (0.1 s 마다)</label>
+    ${d.geo ? "" : `<label class="check"><input type="checkbox" id="g-strobe" ${st.strobe ? "checked" : ""}>스트로보 잔상 (0.1 s 마다)</label>`}
     <label class="check"><input type="checkbox" id="g-tags" ${st.tags ? "checked" : ""}>이름표</label>
-    <label class="check"><input type="checkbox" id="g-loop" ${st.loop ? "checked" : ""}>끝나면 다시 출발</label>
-    <label class="check"><input type="checkbox" id="g-sound" ${st.sound ? "checked" : ""}>🔔 도착 소리</label></div>`;
+    <label class="check"><input type="checkbox" id="g-loop" ${st.loop ? "checked" : ""}>끝나면 다시 ${d.geo ? "굴리기" : "출발"}</label>
+    ${d.geo ? "" : `<label class="check"><input type="checkbox" id="g-sound" ${st.sound ? "checked" : ""}>🔔 도착 소리</label>`}</div>`;
   box.innerHTML = h;
   box.querySelectorAll<HTMLButtonElement>("button[data-act]").forEach(b => b.addEventListener("click", () => {
     d.actions?.[b.dataset.act!]?.(p, G_EFF(), keepCam => { build(keepCam); setPlaying(true); });
@@ -483,8 +498,8 @@ function controls() {
     p[k] = v; ($("c-" + k) as HTMLInputElement).value = String(v); $("o-" + k).textContent = c.fmt(v);
     build(); setPlaying(true);
   }));
-  $("c-slope").addEventListener("input", e => { st.slope = +(e.target as HTMLInputElement).value; $("o-slope").textContent = `${st.slope}°`; build(); setPlaying(true); });
-  const on = (id: string, f: (el: HTMLInputElement) => void) => $(id).addEventListener("change", e => f(e.target as HTMLInputElement));
+  document.getElementById("c-slope")?.addEventListener("input", e => { st.slope = +(e.target as HTMLInputElement).value; $("o-slope").textContent = `${st.slope}°`; build(); setPlaying(true); });
+  const on = (id: string, f: (el: HTMLInputElement) => void) => document.getElementById(id)?.addEventListener("change", e => f(e.target as HTMLInputElement));
   on("g-mode", el => { st.rolling = el.value === "roll"; build(); setPlaying(true); });
   on("g-strobe", el => { st.strobe = el.checked; clearGhosts(); addStrobes(st.t); });
   on("g-tags", el => { st.tags = el.checked; });

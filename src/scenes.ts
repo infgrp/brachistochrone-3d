@@ -30,6 +30,10 @@ export interface Kit {
   marker(x: number, y: number, r: number, color: string): { set(intensity: number, color?: string): void };
   /** 출발 막대: lift 0 → 1 이면 판에서 들려 사라진다 */
   gate(x0: number, x1: number, y: number, color: string): { lift(v: number): void };
+  /** 움직이는 선분 · 꺾은선 (점 개수 n 고정) */
+  poly(n: number, color: string, o?: { r?: number; alpha?: number; z?: number }): { set(pts: P.V2[]): void; show(v: boolean): void };
+  /** 움직이는 이름표 */
+  tag(text: string, cls?: string): { set(x: number, y: number, text?: string): void; show(v: boolean): void };
 }
 
 export interface Built {
@@ -47,12 +51,16 @@ export interface Built {
   /** 판 크기를 곡선 대신 이 범위로 정한다 (손잡이를 끌어도 판과 시점이 흔들리지 않게) */
   bounds?: { x0: number; x1: number; y0: number; y1: number };
   handles?: Handles;
+  /** 이 장면에 어울리는 처음 시점 */
+  cam?: string;
 }
 
 export interface SceneDef {
   id: string; icon: string; tab: string; title: string; sub: string; chain: string[];
   params: Params; controls: Ctl[]; explain: string;
   build(p: Params, g: number): Built;
+  /** 공이 구르지 않는 기하 장면: 비탈 기울기 · 공의 운동 · 스트로보 · 소리 조작을 숨긴다 */
+  geo?: boolean;
   /** 버튼 동작. rebuild(keepCam) 로 장면을 다시 만든다 */
   actions?: Record<string, (p: Params, g: number, rebuild: (keepCam?: boolean) => void) => void>;
 }
@@ -544,4 +552,110 @@ const draw: SceneDef = {
   },
 };
 
-export const SCENES: SceneDef[] = [galileo, race, dip, tauto, draw];
+/* ───────── ⑥ 접선은 구름원의 맨 위, 법선은 맨 아래를 지난다 ───────── */
+const tangent: SceneDef = {
+  id: "tangent", icon: "⟂", tab: "⑥ 접선과 구름원", geo: true,
+  title: "사이클로이드의 접선은 구름원의 맨 위, 법선은 맨 아래를 지난다",
+  sub: "바닥 위를 미끄러짐 없이 구르는 원의 한 점 P 가 사이클로이드를 그린다. 어느 순간이든 P 에서의 접선(주황)은 구름원의 맨 위 점 T 를, 접선에 수직인 법선(하늘색)은 원이 바닥에 닿은 맨 아래 점 C 를 지난다.",
+  chain: ["구르는 원", "순간 회전 중심 = 바닥 접점 C", "속도 ⟂ CP → 법선은 C 를 지남", "TC 는 지름 → ∠TPC = 90°", "접선은 T 를 지남"],
+  params: { r: 0.7, tan: true, nor: true, dia: true, trace: true },
+  controls: [
+    { kind: "slider", key: "r", label: "구름원 반지름 r", min: 0.4, max: 1, step: 0.05, fmt: v => `${v.toFixed(2)} m` },
+    { kind: "check", key: "tan", label: "접선 (→ 맨 위 T)", color: "#ff8a3d" },
+    { kind: "check", key: "nor", label: "법선 (→ 맨 아래 C)", color: "#3fd0ff" },
+    { kind: "check", key: "dia", label: "지름 TC 와 직각 표시", color: "#0b2a44" },
+    { kind: "check", key: "trace", label: "그려진 사이클로이드", color: "#ff4d9a" },
+  ],
+  explain: `
+<h3>법선이 맨 아래 점 C 를 지나는 까닭</h3>
+<p>원이 미끄러지지 않고 구르면, 바닥에 닿은 점 C 는 그 순간 멈춰 있다. 그래서 원 전체는 그 순간 <b>C 를 중심으로 도는 것</b>과 같다(순간 회전 중심). 원 위의 점 P 의 속도는 반지름 CP 에 수직이고, 속도 방향이 곧 접선 방향이므로</p>
+<span class="eq">접선 ⟂ CP  ⇒  P 의 법선은 C 를 지난다</span>
+<h3>접선이 맨 위 점 T 를 지나는 까닭</h3>
+<p>T 와 C 는 구름원의 지름의 양 끝이다. 지름에 대한 원주각은 90° 이므로 <span class="key">∠TPC = 90°</span>, 즉 PT ⟂ PC. 접선도 PC 에 수직이므로 접선은 PT 와 같은 직선 — 접선은 T 를 지난다.</p>
+<h3>식으로 확인</h3>
+<span class="eq">P = (r(φ − sin φ), r(1 − cos φ)),  T = (rφ, 2r),  C = (rφ, 0)<small>φ = 원이 구른 각</small></span>
+<p>접선 방향 dP/dφ = r(1 − cos φ, sin φ), T − P = r(sin φ, 1 + cos φ) 이고</p>
+<span class="eq">(1 − cos φ)(1 + cos φ) − sin φ · sin φ = 1 − cos²φ − sin²φ = 0<small>두 벡터가 평행 → 접선은 T 를 지난다</small></span>
+<p class="note">최단 시간 곡선(①~⑤)은 이 그림을 위아래로 뒤집은 것이다. 그때는 천장에 닿은 점(위)이 법선 쪽, 반대쪽 끝(아래)이 접선 쪽이 된다.</p>`,
+  build(p) {
+    const r = p.r as number, L = 2 * PI * r, om = (2 * PI) / 3.2;
+    const cyc = (ph: number): P.V2 => ({ x: r * (ph - Math.sin(ph)), y: r * (1 - Math.cos(ph)) });
+    const full = Array.from({ length: 241 }, (_, i) => cyc((i / 240) * 2 * PI));
+    const ext = (a: P.V2, b: P.V2, k0: number, k1: number): P.V2[] => [{ x: a.x + (b.x - a.x) * k0, y: a.y + (b.y - a.y) * k0 }, { x: a.x + (b.x - a.x) * k1, y: a.y + (b.y - a.y) * k1 }];
+    return {
+      lanes: [], tEnd: (2 * PI) / om, cam: "normal",
+      bounds: { x0: -r - 0.2, x1: L + r + 0.2, y0: -0.4, y1: 2 * r + 0.4 },
+      extras(kit) {
+        kit.line([{ x: -0.3, y: 0 }, { x: L + 0.3, y: 0 }], "#1d5f8c", { r: 0.011 });                      // 바닥
+        kit.line(full, "#ff4d9a", { r: 0.0035, alpha: 0.28, z: 0.004 });                                     // 한 바퀴 전체 (흐리게)
+        const trace = kit.poly(160, "#ff4d9a", { r: 0.0065, z: 0.008 });
+        const wh = kit.wheel(r, "#1479c9");
+        const tanL = kit.poly(2, "#ff8a3d", { r: 0.006, z: 0.03 }), norL = kit.poly(2, "#3fd0ff", { r: 0.006, z: 0.03 });
+        const dia = kit.poly(2, "#0b2a44", { r: 0.0045, z: 0.028 }), sq = kit.poly(3, "#0b2a44", { r: 0.004, z: 0.032 });
+        const pD = kit.dot(0, 0, "#ff3b6b", 0.06), tD = kit.dot(0, 2 * r, "#ff8a3d", 0.05), cD = kit.dot(0, 0, "#3fd0ff", 0.05);
+        const pT = kit.tag("P", "mark"), tT = kit.tag("T 맨 위", "mark"), cT = kit.tag("C 맨 아래 (바닥 접점)", "mark");
+        return t => {
+          const ph = Math.min(om * t, 2 * PI);
+          const P0 = cyc(ph), T0 = { x: r * ph, y: 2 * r }, C0 = { x: r * ph, y: 0 };
+          wh.set(r * ph, r, -ph);
+          pD.set(P0.x, P0.y); tD.set(T0.x, T0.y); cD.set(C0.x, C0.y);
+          pT.set(P0.x - 0.1, P0.y + 0.1); tT.set(T0.x, T0.y + 0.16); cT.set(C0.x, C0.y - 0.17);
+          trace.set(p.trace && ph > 0.01 ? Array.from({ length: 160 }, (_, i) => cyc((i / 159) * ph)) : []);
+          const deg = Math.hypot(P0.x - C0.x, P0.y - C0.y) < 0.02;             // P 가 바닥에 닿아 T, C 와 한 줄이 되는 순간
+          tanL.set(p.tan && !deg ? ext(P0, T0, -0.45, 1.25) : []);
+          norL.set(p.nor && !deg ? ext(P0, C0, -0.6, 1.2) : []);
+          dia.set(p.dia ? [T0, C0] : []);
+          if (p.dia && !deg) {
+            const s = Math.min(0.09, 0.35 * Math.hypot(P0.x - C0.x, P0.y - C0.y));
+            const u = (a: P.V2) => { const L2 = Math.hypot(a.x - P0.x, a.y - P0.y) || 1; return { x: (a.x - P0.x) / L2, y: (a.y - P0.y) / L2 }; };
+            const a = u(T0), b = u(C0);
+            sq.set([{ x: P0.x + a.x * s, y: P0.y + a.y * s }, { x: P0.x + (a.x + b.x) * s, y: P0.y + (a.y + b.y) * s }, { x: P0.x + b.x * s, y: P0.y + b.y * s }]);
+          } else sq.set([]);
+        };
+      },
+      readouts(t) {
+        const ph = Math.min(om * t, 2 * PI), P0 = cyc(ph);
+        const d = { x: 1 - Math.cos(ph), y: Math.sin(ph) }, v = { x: Math.sin(ph), y: 1 + Math.cos(ph) };      // 접선 방향, T − P
+        const ang = (a: P.V2, b: P.V2) => { const c = Math.abs(a.x * b.y - a.y * b.x) / ((Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y)) || 1); return (Math.asin(Math.min(1, c)) * 180) / PI; };
+        const w = { x: Math.sin(ph), y: -(1 - Math.cos(ph)) };                                                    // C − P (÷ r)
+        const deg = ph < 0.02 || ph > 2 * PI - 0.02;
+        const dot = (a: P.V2, b: P.V2) => (a.x * b.x + a.y * b.y) / ((Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y)) || 1);
+        return [["구른 각 φ", `${((ph * 180) / PI).toFixed(1)}°`], ["P", `(${f3(P0.x)}, ${f3(P0.y)}) m`],
+          ["접선과 직선 PT 가 이루는 각", deg ? "— (P 가 바닥)" : `${ang(d, v).toFixed(3)}°  → 같은 직선`, deg ? undefined : "good"],
+          ["∠TPC (지름의 원주각)", deg ? "—" : `${((Math.acos(Math.max(-1, Math.min(1, dot(v, w)))) * 180) / PI).toFixed(2)}°`, deg ? undefined : "good"],
+          ["접선의 기울기 각", deg ? "—" : `${((Math.atan2(d.y, d.x) * 180) / PI).toFixed(1)}°`]];
+      },
+      graph(c, w, h, t) {
+        // 오른쪽: 구름원만 크게 떼어 본 그림 (지름 TC, ∠TPC = 90°)
+        c.clearRect(0, 0, w, h);
+        const ph = Math.min(om * t, 2 * PI), R = Math.min(w * 0.3, h * 0.36), cx = w / 2, cy = h / 2 + 4;
+        const at = (a: number) => ({ x: cx + R * Math.sin(a), y: cy + R * Math.cos(a) });            // a = 0: 맨 아래
+        const Pp = at(-ph), Tp = { x: cx, y: cy - R }, Cp = { x: cx, y: cy + R };
+        c.lineWidth = 2; c.strokeStyle = "#3a8fd6"; c.beginPath(); c.arc(cx, cy, R, 0, 2 * PI); c.stroke();
+        c.strokeStyle = "#1d5f8c"; c.beginPath(); c.moveTo(cx - R * 1.6, Cp.y); c.lineTo(cx + R * 1.6, Cp.y); c.stroke();
+        c.setLineDash([5, 4]); c.strokeStyle = "rgba(255,255,255,.8)"; c.beginPath(); c.moveTo(Tp.x, Tp.y); c.lineTo(Cp.x, Cp.y); c.stroke(); c.setLineDash([]);
+        const line = (a: { x: number; y: number }, b: { x: number; y: number }, col: string, k0: number, k1: number) => { c.strokeStyle = col; c.lineWidth = 2.4; c.beginPath(); c.moveTo(a.x + (b.x - a.x) * k0, a.y + (b.y - a.y) * k0); c.lineTo(a.x + (b.x - a.x) * k1, a.y + (b.y - a.y) * k1); c.stroke(); };
+        const deg = ph < 0.02 || ph > 2 * PI - 0.02;
+        if (!deg) {
+          line(Pp, Tp, "#ff8a3d", -0.35, 1.2); line(Pp, Cp, "#3fd0ff", -0.5, 1.15);
+          const u = (q: { x: number; y: number }) => { const L2 = Math.hypot(q.x - Pp.x, q.y - Pp.y) || 1; return { x: (q.x - Pp.x) / L2, y: (q.y - Pp.y) / L2 }; };
+          const a = u(Tp), b = u(Cp), s = 11;
+          c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(Pp.x + a.x * s, Pp.y + a.y * s); c.lineTo(Pp.x + (a.x + b.x) * s, Pp.y + (a.y + b.y) * s); c.lineTo(Pp.x + b.x * s, Pp.y + b.y * s); c.stroke();
+        }
+        const dot = (q: { x: number; y: number }, col: string) => { c.fillStyle = col; c.beginPath(); c.arc(q.x, q.y, 5, 0, 2 * PI); c.fill(); };
+        dot(Tp, "#ff8a3d"); dot(Cp, "#3fd0ff"); dot(Pp, "#ff3b6b");
+        c.font = "13px system-ui, sans-serif"; c.textBaseline = "middle"; c.fillStyle = "#fff"; c.textAlign = "center";
+        c.fillText("T", Tp.x, Tp.y - 14); c.fillText("C", Cp.x, Cp.y + 14); c.fillText("P", Pp.x + (Pp.x - cx) * 0.18, Pp.y + (Pp.y - cy) * 0.18);
+        c.textAlign = "left"; c.font = "12px system-ui, sans-serif";
+        c.fillStyle = "#ffb27a"; c.fillText("주황: 접선 = 직선 PT", 10, 14);
+        c.fillStyle = "#8ee6ff"; c.fillText("하늘: 법선 = 직선 PC", 10, 32);
+        c.fillStyle = "rgba(220,240,255,.8)"; c.fillText("TC 는 지름 → ∠TPC = 90°", 10, h - 14);
+      },
+      marks: [],
+      graphH: 260,
+      note: "구름원만 떼어 본 그림: 원 위의 어느 점 P 에서든 지름 TC 를 보는 각은 직각이다",
+    };
+  },
+};
+
+export const SCENES: SceneDef[] = [galileo, race, dip, tauto, draw, tangent];
