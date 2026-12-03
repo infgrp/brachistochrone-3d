@@ -35,7 +35,8 @@ const st = {
   tab: 0, t: 0, playing: false, slow: 0.25, rolling: true, slope: 30, strobe: true, tags: true, loop: true, sound: false,
   params: SCENES.map(s => ({ ...s.params })) as Params[],
 };
-const SIN = () => (SCENES[st.tab]?.vertical ? 1 : Math.sin((st.slope * Math.PI) / 180));
+const UPRIGHT = () => !!SCENES[st.tab]?.upright?.(st.params[st.tab]);
+const SIN = () => (SCENES[st.tab]?.vertical || UPRIGHT() ? 1 : Math.sin((st.slope * Math.PI) / 180));
 const SLIDE = () => !!SCENES[st.tab]?.slide?.(st.params[st.tab]);
 const G_EFF = () => P.G * SIN() * (st.rolling && !SLIDE() ? 5 / 7 : 1);
 // 공은 판 크기(낙차 2 m)에 비해 작게, 홈은 공 양옆 아래를 받치는 가는 두 줄
@@ -110,7 +111,7 @@ function build(keepCam = false) {
   scene.meshes.filter(m => m.name === "wedge" || m.name === "angleArc").forEach(m => m.dispose(false, true));
   ghostRings = []; ghostRingK = 0;
   $("tags").innerHTML = ""; markEls.length = 0;
-  const alpha = (st.slope * Math.PI) / 180;
+  const alpha = UPRIGHT() ? Math.PI / 2 : (st.slope * Math.PI) / 180;
   root = new TransformNode("root", scene);
   const def = SCENES[st.tab], g = G_EFF();
   root.rotation.x = def.vertical ? 0 : Math.PI / 2 - alpha;   // 판의 위쪽(y) 이 비탈 위쪽으로, 앞면(−z) 이 하늘 쪽으로 (세로 경주로는 판이 수직)
@@ -141,8 +142,8 @@ function build(keepCam = false) {
     for (let k = 0; k <= bw / 0.1 + 1; k++) { const x = k * 0.1 * s; c.fillStyle = k % 5 === 0 ? "rgba(40,110,170,.35)" : "rgba(40,110,170,.13)"; c.fillRect(x, 0, k % 5 === 0 ? 2 : 1, H); }
     for (let k = 0; k <= bh / 0.1 + 1; k++) { const y = k * 0.1 * s; c.fillStyle = k % 5 === 0 ? "rgba(40,110,170,.35)" : "rgba(40,110,170,.13)"; c.fillRect(0, y, W, k % 5 === 0 ? 2 : 1); }
     gt.update(); }
-  const bm = new StandardMaterial("boardM", scene); bm.diffuseTexture = gt; bm.specularColor = new Color3(0.05, 0.05, 0.05); bm.emissiveColor = new Color3(0.03, 0.04, 0.05);
-  board.material = bm; board.receiveShadows = true; board.isPickable = false;
+  const bm = new StandardMaterial("boardM", scene); bm.diffuseTexture = gt; bm.specularColor = new Color3(0.05, 0.05, 0.05); bm.emissiveColor = UPRIGHT() ? new Color3(0.2, 0.22, 0.24) : new Color3(0.03, 0.04, 0.05);   // 세운 판은 위에서 오는 빛을 덜 받으므로 밝게
+  board.material = bm; board.receiveShadows = true; board.isPickable = false; glow.addExcludedMesh(board);
   const slab = MeshBuilder.CreateBox("slab", { width: bw + 0.1, height: bh + 0.1, depth: 0.06 }, scene); slab.parent = root; slab.position.set(0, 0, 0.033);
   const slabM = mat("slabM", "#1d5f8c", { spec: 0.3 }); slab.material = slabM; slab.receiveShadows = true;
 
@@ -153,13 +154,13 @@ function build(keepCam = false) {
   const ground = MeshBuilder.CreateGround("ground", { width: 40, height: 40 }, scene); ground.position.y = floorY - 0.002;
   const gm = new StandardMaterial("groundM", scene); gm.diffuseColor = C3("#0a3a5e"); gm.specularColor = Color3.Black(); gm.alpha = 0.55; ground.material = gm; ground.receiveShadows = true; ground.isPickable = false;
   const wm = mat("wedgeM", "#2a86c4", { alpha: 0.92, spec: 0.2 });
-  for (const sx of [-1, 1]) {
+  for (const sx of UPRIGHT() ? [] : [-1, 1]) {
     const x = sx * (bw / 2 + 0.05);
     const w = tri("wedge", new Vector3(x, low.y, low.z), new Vector3(x, high.y, high.z), new Vector3(x, low.y, high.z), wm);
     shadows.addShadowCaster(w);
   }
   // 기울기 표시: 왼쪽 받침의 아래 모서리에 각 α
-  if (!SCENES[st.tab].geo) { const x = -(bw / 2 + 0.07), R = Math.min(0.6, (high.z - low.z) * 0.35), pts: Vector3[] = [];
+  if (!SCENES[st.tab].geo && !UPRIGHT()) { const x = -(bw / 2 + 0.07), R = Math.min(0.6, (high.z - low.z) * 0.35), pts: Vector3[] = [];
     for (let i = 0; i <= 24; i++) { const a = (i / 24) * alpha; pts.push(new Vector3(x, low.y + R * Math.sin(a), low.z + R * Math.cos(a))); }
     const arc = MeshBuilder.CreateTube("angleArc", { path: pts, radius: 0.012 }, scene); const am = mat("arcM", "#ffd84a", { emissive: 0.9 }); am.disableLighting = true; arc.material = am;
     const el = document.createElement("div"); el.className = "tag val"; el.textContent = `α = ${st.slope}°`; $("tags").appendChild(el);
@@ -441,7 +442,7 @@ function render(t: number) {
 }
 let lastInfo: RunInfo[] = [], panelDirty = true, panelClock = 0;
 function drawPanel() {
-  const rows: [string, string, string?][] = [...(SCENES[st.tab].geo || SCENES[st.tab].vertical ? [] : [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`] as [string, string]]), ...built.readouts(st.t, lastInfo, G_EFF())];
+  const rows: [string, string, string?][] = [...(SCENES[st.tab].geo || SCENES[st.tab].vertical || UPRIGHT() ? [] : [["비탈면 기울기 α", `${st.slope}°  (판 방향 중력 g sin α = ${(P.G * SIN()).toFixed(2)} m/s²)`] as [string, string]]), ...built.readouts(st.t, lastInfo, G_EFF())];
   $("readouts").innerHTML = rows.map(([k, v, c], i) => `<div class="ro ${c ?? ""} ${i === 0 ? "wide" : ""}"><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("graph").style.height = `${built.graphH ?? 220}px`;
   const gc = $<HTMLCanvasElement>("graph"), dpr = Math.min(2, devicePixelRatio || 1), w = gc.clientWidth, h = gc.clientHeight;
@@ -469,7 +470,7 @@ let curCam = "oblique", camTouched = false;
 const CAMS: [string, string][] = [["oblique", "비스듬히"], ["side", "옆에서 (비탈면 하나)"], ["normal", "비탈면 정면"], ["top", "위에서"]];
 function setCam(k: string) {
   curCam = k;
-  const a = (st.slope * Math.PI) / 180, asp = canvas.clientWidth / Math.max(1, canvas.clientHeight), vh = 2 * Math.tan(cam.fov / 2);
+  const a = UPRIGHT() ? Math.PI / 2 : (st.slope * Math.PI) / 180, asp = canvas.clientWidth / Math.max(1, canvas.clientHeight), vh = 2 * Math.tan(cam.fov / 2);
   const fit = Math.max(boardH / vh, boardW / (vh * asp)) * 1.12;
   if (VERT) {
     // 세로 경주로: 블록의 가운데를 보고, ‘옆에서’ = 곡선 옆모습이 그대로 보이는 앞면
@@ -557,7 +558,7 @@ $("tabs").addEventListener("click", e => {
 });
 function controls() {
   const d: SceneDef = SCENES[st.tab], p = st.params[st.tab], box = $("controls");
-  let h = d.geo || d.vertical ? "" : `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
+  let h = d.geo || d.vertical || UPRIGHT() ? "" : `<div class="slider"><div class="slider-top"><label for="c-slope">비탈면 기울기 α (모든 홈이 이 한 판 위에)</label><output id="o-slope">${st.slope}°</output></div><input id="c-slope" type="range" min="5" max="60" step="1" value="${st.slope}"><small>판을 따라 작용하는 중력은 g sin α — 기울기를 바꿔도 공들의 순위와 원은 그대로, 시간만 늘거나 준다</small></div>`;
   const checks: string[] = [], btns: string[] = [];
   for (const c of d.controls) {
     if (c.kind === "button") { btns.push(`<button type="button" class="act" data-act="${c.key}"${c.note ? ` title="${c.note}"` : ""}>${c.label}</button>`); continue; }

@@ -69,6 +69,8 @@ export interface SceneDef {
   vertical?: boolean;
   /** 이 매개변수일 때는 구르지 않고 미끄러지는 것으로 (실에 매단 추) */
   slide?: (p: Params) => boolean;
+  /** 이 매개변수일 때는 판을 수직으로 세운다 (중력 g 그대로) */
+  upright?: (p: Params) => boolean;
   /** 버튼 동작. rebuild(keepCam) 로 장면을 다시 만든다 */
   actions?: Record<string, (p: Params, g: number, rebuild: (keepCam?: boolean) => void) => void>;
 }
@@ -370,6 +372,7 @@ const tauto: SceneDef = {
   title: "사이클로이드는 등시곡선이기도 하다",
   sub: "비탈면 위에 판 사이클로이드 그릇의 서로 다른 높이(왼쪽 · 오른쪽)에서 공을 동시에 놓으면, 높이와 상관없이 모두 같은 순간에 바닥의 한 점에서 만난다 (하위헌스, 1673). ‘하위헌스 진자’를 켜면 사이클로이드 뺨 사이에 길이 4r 인 실로 매단 추들이 같은 일을 한다 — 진폭이 달라도 주기가 같다. (공 · 추끼리는 부딪치지 않고 서로 지나간다)",
   slide: p => !!p.pend,
+  upright: p => !!p.pend,
   chain: ["다른 높이에서 출발", "가파를수록 더 가속", "바닥에 동시 도착", "주기도 진폭과 무관"],
   params: { r: 1, pend: false },
   controls: [{ kind: "slider", key: "r", label: "구름원 반지름 r (그릇 크기)", min: 0.6, max: 1.4, step: 0.05, fmt: v => `${v.toFixed(2)} m`, note: "바닥 도착 시간 π √(r/g′) 은 r 로만 정해진다" },
@@ -383,7 +386,7 @@ const tauto: SceneDef = {
 <p>실 끝의 추가 사이클로이드를 따라가게 하려면 실이 휘어야 한다. 하위헌스는 매다는 점 양옆에 <b>사이클로이드 모양의 뺨</b>(노란 부분)을 대었다. 추가 흔들리면 실이 한쪽 뺨을 감았다 풀리는데, 길이 4r 인 실이 뺨 x = r(φ + sin φ), y = r(1 − cos φ) 에서 풀려 나가며 그리는 곡선(신개선)이 바로</p>
 <span class="eq">x = r(φ − sin φ),  y = −r(1 − cos φ)<small>뺨과 같은 크기의 사이클로이드 — 사이클로이드의 신개선은 다시 사이클로이드</small></span>
 <p>그래서 추는 사이클로이드 그릇 위의 공과 똑같이 움직이고, 진폭이 얼마든 <span class="key">주기 4π √(r / g′)</span> 이 같다. 실은 매다는 점에서 뺨을 따라 감긴 부분과 곧게 뻗은 부분으로 나뉘고, 곧은 부분은 추가 가는 길에 늘 수직(법선)이다.</p>
-<p class="note">원 모양 그릇(보통 진자)에서는 높이 놓을수록 주기가 조금 길어진다. 진자 모드에서는 추가 구르지 않으므로 g′ = g sin α (판 방향 중력)이다.</p>`,
+<p class="note">원 모양 그릇(보통 진자)에서는 높이 놓을수록 주기가 조금 길어진다. 진자 모드에서는 판을 수직으로 세우고 추가 구르지 않으므로 g′ = g 이다.</p>`,
   build(p, g) {
     const r = p.r as number, path = P.cycloidR(r, 2 * PI, 4000);
     const phis = [0.35, 2 * PI - 0.75, 1.25, 2 * PI - 1.8, 2.45];          // 왼쪽 · 오른쪽에서 번갈아 놓는다
