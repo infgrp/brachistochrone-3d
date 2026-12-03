@@ -3,7 +3,7 @@ import * as P from "./physics";
 
 export type Params = Record<string, number | boolean>;
 export type Ctl =
-  | { kind: "slider"; key: string; label: string; min: number; max: number; step: number; fmt: (v: number) => string; note?: string }
+  | { kind: "slider"; key: string; label: string; min: number; max: number; step: number; fmt: (v: number) => string; note?: string; /** 숫자 칸으로 직접 넣을 수 있는 범위 (없으면 슬라이더와 같다) */ num?: [number, number] }
   | { kind: "check"; key: string; label: string; color?: string }
   | { kind: "button"; key: string; label: string; note?: string };
 
@@ -177,7 +177,7 @@ const race: SceneDef = {
   chain: ["출발 막대 들림", "처음: 접선 = 직선 → 원 위", "곡률 때문에 원이 깨짐", "휘면 늦어짐 T(ε)", "사이클로이드 1위"],
   params: { k: 1.2, eps: 0.3, cyc: true, line: true, arc: true, steep: true, gentle: true, bent: true, dirs: true },
   controls: [
-    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.4, max: 3, step: 0.05, fmt: v => v.toFixed(2), note: "π/2 ≈ 1.57 보다 크면 사이클로이드가 B 보다 낮게 내려갔다가 올라온다" },
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.4, max: 5, step: 0.01, fmt: v => v.toFixed(2) + (v > PI / 2 + 1e-9 ? "  > π/2" : v < PI / 2 - 1e-9 ? "  < π/2" : ""), num: [0.3, 8], note: "π/2 ≈ 1.571 보다 크면 사이클로이드가 B 보다 낮게 내려갔다가 올라온다. 오른쪽 칸에 숫자를 직접 넣어도 된다 (0.3 ~ 8)" },
     { kind: "slider", key: "eps", label: "변형 사이클로이드의 휨 ε", min: -0.5, max: 0.5, step: 0.05, fmt: v => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m`, note: "+ 는 얕게(직선 쪽), − 는 깊게. 0 이면 사이클로이드와 같다 — 아래 그래프 T(ε) 의 가장 낮은 점" },
     ...CURVES.map(c => ({ kind: "check" as const, key: c.key, label: c.name, color: c.color })),
     { kind: "check", key: "dirs", label: "출발 방향 화살표" },
@@ -277,7 +277,7 @@ const dip: SceneDef = {
   chain: ["더 깊이 내려감", "속력 √(2g′y) 증가", "올라가며 조금 잃음", "그래도 가장 빠름"],
   params: { k: 2.6, wheel: true, cont: true },
   controls: [
-    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.6, max: 5, step: 0.05, fmt: v => v.toFixed(2) + (v > PI / 2 ? "  > π/2" : v < PI / 2 ? "  < π/2" : ""), note: "π/2 ≈ 1.571 이 경계: 이때 B 가 바로 사이클로이드의 최저점" },
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.4, max: 5, step: 0.01, fmt: v => v.toFixed(2) + (v > PI / 2 + 1e-9 ? "  > π/2" : v < PI / 2 - 1e-9 ? "  < π/2" : ""), num: [0.3, 8], note: "π/2 ≈ 1.571 이 경계: 이때 B 가 바로 사이클로이드의 최저점. 오른쪽 칸에 숫자를 직접 넣어도 된다 (0.3 ~ 8)" },
     { kind: "check", key: "wheel", label: "사이클로이드를 그리는 구름원" },
     { kind: "check", key: "cont", label: "사이클로이드 나머지 부분 (흐리게)" },
   ],
@@ -423,7 +423,7 @@ const draw: SceneDef = {
   chain: ["손잡이로 곡선 만들기", "경주", "시간이 줄도록 조금씩 고침", "사이클로이드에 다가감"],
   params: { k: 1.2, cyc: true, line: true, trail: true },
   controls: [
-    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.6, max: 1.5, step: 0.05, fmt: v => v.toFixed(2), note: "바꾸면 손잡이가 처음 위치(직선에 가까운 곡선)로 돌아간다" },
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.4, max: 5, step: 0.01, fmt: v => v.toFixed(2) + (v > PI / 2 + 1e-9 ? "  > π/2" : v < PI / 2 - 1e-9 ? "  < π/2" : ""), num: [0.3, 8], note: "π/2 ≈ 1.571 보다 크면 사이클로이드는 B 보다 낮게 내려갔다 올라온다 — 내 곡선도 그렇게 만들어 보자. 오른쪽 칸에 숫자를 직접 넣어도 된다 (0.3 ~ 8). 바꾸면 손잡이가 처음 위치로 돌아간다" },
     { kind: "check", key: "cyc", label: "사이클로이드", color: "#ffc21a" },
     { kind: "check", key: "line", label: "직선", color: "#3f8cff" },
     { kind: "check", key: "trail", label: "다듬는 동안의 곡선 자국" },
@@ -450,7 +450,8 @@ const draw: SceneDef = {
     if (p.cyc) lanes.push({ key: "cyc", name: "사이클로이드", color: "#ffc21a", path: P.cycloid(W, H).path, tag: true });
     if (p.line) lanes.push({ key: "line", name: "직선", color: "#3f8cff", path: P.line({ x: W, y: -H }), tag: true });
     const cyc = P.cycloid(W, H), Tth = cyc.phiE * Math.sqrt(cyc.r / g);
-    const x0 = -0.3, x1 = W + 0.3, y0 = -H * 1.45, y1 = 0.35;
+    const deep = cyc.phiE > PI ? 2 * cyc.r : H;                 // 사이클로이드의 가장 낮은 곳
+    const x0 = -0.3, x1 = W + 0.3, y0 = Math.min(-H * 1.45, -deep - 0.45), y1 = 0.35;
     const high = mine.pts.some(q => q.y > 1e-6);
     return {
       lanes, tEnd: 0, bounds: { x0, x1, y0, y1 },
@@ -501,7 +502,8 @@ const draw: SceneDef = {
         c.restore();
         energyBars(c, w, hb + hm, h - hb - hm, t, r, g);
       },
-      marks: [{ text: "A 출발", x: 0, y: 0.15, cls: "mark" }, { text: "B 결승", x: W + 0.05, y: -H - 0.2, cls: "mark" }],
+      marks: [{ text: "A 출발", x: 0, y: 0.15, cls: "mark" }, { text: "B 결승", x: W + 0.05, y: -H - 0.2, cls: "mark" },
+        ...(cyc.phiE > PI + 1e-3 ? [{ text: `사이클로이드 최저점 (B 보다 ${((deep - H) * 100).toFixed(0)} cm 낮음)`, x: PI * cyc.r, y: -deep - 0.18, cls: "warn" }] : [])],
       graphH: 380,
       note: "위: 도착 순위 · 가운데: 자동으로 다듬을 때 내 곡선의 시간(점선 = 사이클로이드) · 아래: 공마다 위치 에너지와 운동 에너지",
     };

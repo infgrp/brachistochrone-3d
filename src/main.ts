@@ -431,7 +431,7 @@ function setCam(k: string) {
   else if (k === "side") { cam.alpha = Math.PI; cam.beta = Math.PI / 2 - 0.04; cam.radius = Math.max(boardH * 1.6, 3); }
   else if (k === "top") { cam.alpha = -Math.PI / 2; cam.beta = 0.12; cam.radius = fit; }
   else if (built.arc) { cam.alpha = -Math.PI / 2 - 0.62; cam.beta = Math.min(1.2, a + 0.62); cam.radius = fit * 1.28; }       // 비탈이 잘 보이게 낮은 시점
-  else { cam.alpha = -Math.PI / 2 - 0.42; cam.beta = Math.min(1.1, a + 0.32); cam.radius = fit * 1.05; }
+  else { cam.alpha = -Math.PI / 2 - 0.42; cam.beta = Math.min(1.1, a + 0.32); cam.radius = fit * (1.05 + 0.12 * Math.min(2, Math.max(0, boardW / boardH - 1.4))); }   // 옆으로 넓은 판은 비스듬히 볼 때 가장자리가 잘리지 않게 조금 물러난다
   document.querySelectorAll<HTMLButtonElement>("#cams button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
 }
 $("cams").innerHTML = CAMS.map(c => `<button type="button" data-k="${c[0]}">${c[1]}</button>`).join("");
@@ -451,7 +451,7 @@ function controls() {
   const checks: string[] = [], btns: string[] = [];
   for (const c of d.controls) {
     if (c.kind === "button") { btns.push(`<button type="button" class="act" data-act="${c.key}"${c.note ? ` title="${c.note}"` : ""}>${c.label}</button>`); continue; }
-    if (c.kind === "slider") h += `<div class="slider"><div class="slider-top"><label for="c-${c.key}">${c.label}</label><output id="o-${c.key}">${c.fmt(p[c.key] as number)}</output></div><input id="c-${c.key}" data-k="${c.key}" type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${p[c.key]}">${c.note ? `<small>${c.note}</small>` : ""}</div>`;
+    if (c.kind === "slider") h += `<div class="slider"><div class="slider-top"><label for="c-${c.key}">${c.label}</label><output id="o-${c.key}">${c.fmt(p[c.key] as number)}</output>${c.num ? `<input class="num" id="n-${c.key}" data-n="${c.key}" type="number" min="${c.num[0]}" max="${c.num[1]}" step="0.01" value="${p[c.key]}" aria-label="${c.label} 직접 입력">` : ""}</div><input id="c-${c.key}" data-k="${c.key}" type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${p[c.key]}">${c.note ? `<small>${c.note}</small>` : ""}</div>`;
     else checks.push(`<label class="check"><input type="checkbox" data-k="${c.key}" ${p[c.key] ? "checked" : ""}>${c.color ? `<span class="sw-dot" style="background:${c.color}"></span>` : ""}${c.label}</label>`);
   }
   if (checks.length) h += `<div class="checks">${checks.join("")}</div>`;
@@ -472,7 +472,15 @@ function controls() {
   box.querySelectorAll<HTMLInputElement>("input[data-k]").forEach(inp => inp.addEventListener("input", () => {
     const k = inp.dataset.k!, c = d.controls.find(x => x.key === k)!;
     if (inp.type === "checkbox") p[k] = inp.checked;
-    else { p[k] = +inp.value; if (c.kind === "slider") $("o-" + k).textContent = c.fmt(+inp.value); }
+    else { p[k] = +inp.value; if (c.kind === "slider") { $("o-" + k).textContent = c.fmt(+inp.value); const n = document.getElementById("n-" + k) as HTMLInputElement | null; if (n) n.value = inp.value; } }
+    build(); setPlaying(true);
+  }));
+  box.querySelectorAll<HTMLInputElement>("input[data-n]").forEach(inp => inp.addEventListener("change", () => {
+    const k = inp.dataset.n!, c = d.controls.find(x => x.key === k)!;
+    if (c.kind !== "slider" || !c.num) return;
+    let v = parseFloat(inp.value); if (!Number.isFinite(v)) v = p[k] as number;
+    v = Math.min(c.num[1], Math.max(c.num[0], Math.round(v * 1000) / 1000)); inp.value = String(v);
+    p[k] = v; ($("c-" + k) as HTMLInputElement).value = String(v); $("o-" + k).textContent = c.fmt(v);
     build(); setPlaying(true);
   }));
   $("c-slope").addEventListener("input", e => { st.slope = +(e.target as HTMLInputElement).value; $("o-slope").textContent = `${st.slope}°`; build(); setPlaying(true); });

@@ -147,3 +147,7 @@ table.mini th { color: var(--muted); font-weight: 600; }
 .acts .act:hover { background: rgba(255,77,154,.34); }
 .acts .act[data-act="reset"] { border-color: rgba(255,255,255,.25); background: rgba(255,255,255,.08); font-weight: 500; }
 .act-note { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 4px; }
+.slider-top .num { width: 64px; margin-left: 8px; font: inherit; font-size: 13px; font-weight: 700; color: var(--accent2); background: rgba(255,255,255,.1);
+  border: 1px solid var(--glass-b); border-radius: 8px; padding: 2px 6px; text-align: right; }
+.slider-top { align-items: center; }
+.slider-top output { margin-left: auto; }
