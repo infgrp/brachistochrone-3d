@@ -124,6 +124,40 @@ export function bezier(P1: V2, P2: V2, B: V2, n = 3000) {
   }));
 }
 
+/** 조절점들을 지나는 매끄러운 곡선 (구심 캣멀-롬 스플라인). per = 구간마다 나누는 수 */
+export function spline(ctrl: V2[], per = 60): V2[] {
+  const P = [{ x: 2 * ctrl[0].x - ctrl[1].x, y: 2 * ctrl[0].y - ctrl[1].y }, ...ctrl,
+    { x: 2 * ctrl[ctrl.length - 1].x - ctrl[ctrl.length - 2].x, y: 2 * ctrl[ctrl.length - 1].y - ctrl[ctrl.length - 2].y }];
+  const out: V2[] = [];
+  const tj = (a: V2, b: V2) => Math.max(1e-6, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
+  for (let i = 1; i < P.length - 2; i++) {
+    const p0 = P[i - 1], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2];
+    const t0 = 0, t1 = t0 + tj(p0, p1), t2 = t1 + tj(p1, p2), t3 = t2 + tj(p2, p3);
+    for (let k = i === 1 ? 0 : 1; k <= per; k++) {
+      const t = t1 + ((t2 - t1) * k) / per;
+      const L = (a: V2, b: V2, ta: number, tb: number) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
+      const A1 = L(p0, p1, t0, t1), A2 = L(p1, p2, t1, t2), A3 = L(p2, p3, t2, t3);
+      const B1 = L(A1, A2, t0, t2), B2 = L(A2, A3, t1, t3);
+      out.push(L(B1, B2, t1, t2));
+    }
+  }
+  return out;
+}
+
+/** 꺾은선을 따라 정지 상태에서 미끄러져 내려가는 시간 (구간마다 등가속도이므로 t = 2L / (v₁ + v₂) 가 정확).
+ *  출발점보다 높은 곳이 있으면 넘지 못하므로 Infinity */
+export function timeOf(pts: V2[], g: number) {
+  let T = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (b.y > 1e-9) return Infinity;
+    const v1 = Math.sqrt(2 * g * Math.max(0, -a.y)), v2 = Math.sqrt(2 * g * Math.max(0, -b.y));
+    if (v1 + v2 < 1e-12) return Infinity;
+    T += (2 * Math.hypot(b.x - a.x, b.y - a.y)) / (v1 + v2);
+  }
+  return T;
+}
+
 /** 꺾은선 둘을 잇는다 (뒤 곡선을 앞 곡선 끝으로 옮김) */
 export function join(a: Path, tail: V2[]) {
   const e = a.pts[a.pts.length - 1];

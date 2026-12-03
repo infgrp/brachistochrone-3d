@@ -4,7 +4,18 @@ import * as P from "./physics";
 export type Params = Record<string, number | boolean>;
 export type Ctl =
   | { kind: "slider"; key: string; label: string; min: number; max: number; step: number; fmt: (v: number) => string; note?: string }
-  | { kind: "check"; key: string; label: string; color?: string };
+  | { kind: "check"; key: string; label: string; color?: string }
+  | { kind: "button"; key: string; label: string; note?: string };
+
+/** 장면이 판 위에 끌 수 있는 손잡이를 둘 때 */
+export interface Handles {
+  pts: P.V2[]; color: string;
+  /** 끄는 동안 미리 보여 줄 곡선 */
+  preview(pts: P.V2[]): P.V2[];
+  /** 놓았을 때: 새 위치를 저장 (그다음 장면을 다시 만든다) */
+  commit(pts: P.V2[]): void;
+  clamp(p: P.V2): P.V2;
+}
 
 export interface LaneDef { key: string; name: string; color: string; path: P.Path; s0?: number; tag?: boolean; loop?: boolean }
 export interface RunInfo { lane: LaneDef; run: P.Run; dev: number }
@@ -33,12 +44,17 @@ export interface Built {
   marks: Mark[];
   note: string;
   graphH?: number;
+  /** 판 크기를 곡선 대신 이 범위로 정한다 (손잡이를 끌어도 판과 시점이 흔들리지 않게) */
+  bounds?: { x0: number; x1: number; y0: number; y1: number };
+  handles?: Handles;
 }
 
 export interface SceneDef {
   id: string; icon: string; tab: string; title: string; sub: string; chain: string[];
   params: Params; controls: Ctl[]; explain: string;
   build(p: Params, g: number): Built;
+  /** 버튼 동작. rebuild(keepCam) 로 장면을 다시 만든다 */
+  actions?: Record<string, (p: Params, g: number, rebuild: (keepCam?: boolean) => void) => void>;
 }
 
 const f3 = (v: number) => v.toFixed(3);
@@ -114,7 +130,7 @@ const galileo: SceneDef = {
     const T0 = Math.sqrt((2 * H) / g), T1 = T0 / Math.cos(phi), X = H * Math.tan(phi) + 0.25;
     return {
       lanes, arc: { phi, H, rest: p.rest as boolean }, tEnd: T1 + 1.2,
-      extras(k) { k.line([{ x: -X, y: -H }, { x: X, y: -H }], "#e0314f", { r: 0.014 }); },
+      extras(k) { k.line([{ x: -X, y: -H }, { x: X, y: -H }], "#e0314f", { r: 0.008 }); },
       readouts(t, r) {
         const done = r.filter(x => t >= x.run.arrive!).length, maxDev = Math.max(...r.map(x => x.dev));
         return [["시각 t", `${f3(t)} s`], ["지금 원의 지름 ½g′t²", t >= T1 ? "— (모두 도착)" : `${f3(0.5 * g * t * t)} m`],
@@ -194,13 +210,13 @@ const race: SceneDef = {
       extras(kit) {
         // 출발 방향 화살표 (처음 접선)
         if (p.dirs) for (const l of lanes) {
-          const q = P.at(l.path, 0.002), L = 0.55, e = { x: q.tx * L, y: q.ty * L };
-          kit.line([{ x: 0, y: 0 }, e], "#ffffff", { r: 0.007, alpha: 0.85, z: 0.13 });
-          const hx = -q.tx * 0.09, hy = -q.ty * 0.09, px = -q.ty * 0.05, py = q.tx * 0.05;
-          kit.line([{ x: e.x + hx + px, y: e.y + hy + py }, e, { x: e.x + hx - px, y: e.y + hy - py }], "#ffffff", { r: 0.007, alpha: 0.85, z: 0.13 });
+          const q = P.at(l.path, 0.002), L = 0.45, e = { x: q.tx * L, y: q.ty * L };
+          kit.line([{ x: 0, y: 0 }, e], "#ffffff", { r: 0.0042, alpha: 0.85, z: 0.07 });
+          const hx = -q.tx * 0.06, hy = -q.ty * 0.06, px = -q.ty * 0.032, py = q.tx * 0.032;
+          kit.line([{ x: e.x + hx + px, y: e.y + hy + py }, e, { x: e.x + hx - px, y: e.y + hy - py }], "#ffffff", { r: 0.0042, alpha: 0.85, z: 0.07 });
         }
-        const gate = kit.gate(-0.28, 0.28, -0.11, "#e8eef4");
-        const fin = kit.marker(W, -H, 0.16, "#ffffff");
+        const gate = kit.gate(-0.2, 0.2, -0.065, "#e8eef4");
+        const fin = kit.marker(W, -H, 0.1, "#ffffff");
         return (t, r) => {
           gate.lift(Math.min(1, t / 0.06));
           // 결승 고리: 공이 닿은 순간 그 공의 색으로 번쩍
@@ -291,12 +307,12 @@ const dip: SceneDef = {
     return {
       lanes, tEnd: 0,
       extras(kit) {
-        kit.line([{ x: -0.4, y: 0 }, { x: W + 0.4, y: 0 }], "#1d5f8c", { r: 0.02 });       // 천장(구름원이 굴러가는 선)
-        kit.line([{ x: -0.2, y: -H }, { x: W + 0.6, y: -H }], "#d94a5a", { r: 0.006, alpha: 0.85 });                              // B 높이
-        if (p.cont) { const rest: P.V2[] = []; for (let i = 0; i <= 200; i++) { const ph = c.phiE + (2 * PI - c.phiE) * (i / 200); rest.push({ x: c.r * (ph - Math.sin(ph)), y: -c.r * (1 - Math.cos(ph)) }); } if (c.phiE < 2 * PI - 0.01) kit.line(rest, "#ffc21a", { r: 0.008, alpha: 0.3 }); }
-        if (c.phiE > PI) kit.dot(PI * c.r, -2 * c.r, "#ff5a6a", 0.07);
+        kit.line([{ x: -0.4, y: 0 }, { x: W + 0.4, y: 0 }], "#1d5f8c", { r: 0.011 });       // 천장(구름원이 굴러가는 선)
+        kit.line([{ x: -0.2, y: -H }, { x: W + 0.6, y: -H }], "#d94a5a", { r: 0.004, alpha: 0.85 });                              // B 높이
+        if (p.cont) { const rest: P.V2[] = []; for (let i = 0; i <= 200; i++) { const ph = c.phiE + (2 * PI - c.phiE) * (i / 200); rest.push({ x: c.r * (ph - Math.sin(ph)), y: -c.r * (1 - Math.cos(ph)) }); } if (c.phiE < 2 * PI - 0.01) kit.line(rest, "#ffc21a", { r: 0.0045, alpha: 0.3 }); }
+        if (c.phiE > PI) kit.dot(PI * c.r, -2 * c.r, "#ff5a6a", 0.05);
         if (!p.wheel) return;
-        const wh = kit.wheel(c.r, "#1479c9"), tip = kit.dot(0, 0, "#ff3b6b", 0.06);
+        const wh = kit.wheel(c.r, "#1479c9"), tip = kit.dot(0, 0, "#ff3b6b", 0.045);
         return (t: number) => {
           const ph = Math.min(om * t, c.phiE);
           wh.set(c.r * ph, -c.r, ph);
@@ -354,7 +370,7 @@ const tauto: SceneDef = {
     const Tq = PI * Math.sqrt(r / g);
     return {
       lanes, tEnd: 4 * Tq,
-      extras(kit) { kit.line([{ x: PI * r, y: -2 * r - 0.25 }, { x: PI * r, y: 0.2 }], "#d94a5a", { r: 0.006, alpha: 0.7 }); },
+      extras(kit) { kit.line([{ x: PI * r, y: -2 * r - 0.25 }, { x: PI * r, y: 0.2 }], "#d94a5a", { r: 0.004, alpha: 0.7 }); },
       readouts(t, rr) {
         const n = Math.floor(t / (2 * Tq) + 0.5), next = (2 * n + 1) * Tq;
         const atBottom = Math.abs(((t - Tq) % (2 * Tq) + 2 * Tq) % (2 * Tq)) < 0.015 || Math.abs((((t - Tq) % (2 * Tq)) + 2 * Tq) % (2 * Tq) - 2 * Tq) < 0.015;
@@ -378,4 +394,152 @@ const tauto: SceneDef = {
   },
 };
 
-export const SCENES: SceneDef[] = [galileo, race, dip, tauto];
+/* ───────── ⑤ 직접 그려 보기: 손잡이로 곡선을 만들고, 컴퓨터가 다듬게 한다 ───────── */
+const NH = 5, DH = 2;
+const DR = { k: -1, pts: [] as P.V2[], hist: [] as number[], trail: [] as P.V2[][], iter: 0, busy: false };
+const drawDefault = (W: number, H: number) => Array.from({ length: NH }, (_, i) => { const u = (i + 1) / (NH + 1); return { x: W * u, y: -H * u - 0.08 * H * Math.sin(PI * u) }; });
+const drawCurve = (W: number, H: number, pts: P.V2[], per = 50) => P.spline([{ x: 0, y: 0 }, ...pts, { x: W, y: -H }], per);
+function energyBars(c: CanvasRenderingContext2D, w: number, top: number, h: number, t: number, r: RunInfo[], g: number) {
+  let yMin = 0;
+  for (const x of r) for (const q of x.lane.path.pts) yMin = Math.min(yMin, q.y);
+  const L = 44, R = w - 12, bh = Math.min(18, (h - 24) / Math.max(1, r.length) - 5);
+  c.font = "11.5px system-ui, sans-serif"; c.textBaseline = "middle";
+  c.textAlign = "left"; let lx = L;
+  const leg = (txt: string, col?: string) => { if (col) { c.fillStyle = col; c.fillRect(lx, top + 2, 10, 10); lx += 14; } c.fillStyle = "rgba(220,240,255,.85)"; c.fillText(txt, lx, top + 7); lx += c.measureText(txt).width + 10; };
+  leg("1 kg 당 에너지:"); leg("위치", "#5aa9ff"); leg("운동", "#ff9a3d"); leg("— 합은 늘 같다");
+  r.forEach((x, i) => {
+    const y = top + 20 + i * (bh + 5), q = P.at(x.lane.path, P.sAt(x.run, t)), tot = -yMin, ek = Math.max(0, -q.y), ep = Math.max(0, tot - ek);
+    const W = R - L;
+    c.fillStyle = "#5aa9ff"; c.fillRect(L, y, (ep / tot) * W, bh);
+    c.fillStyle = "#ff9a3d"; c.fillRect(L + (ep / tot) * W, y, (ek / tot) * W, bh);
+    c.fillStyle = x.lane.color; c.fillRect(L - 12, y, 7, bh);
+    c.fillStyle = "#06202f"; c.textAlign = "right"; c.fillText(`${(g * ek).toFixed(1)} J`, R - 4, y + bh / 2);
+  });
+}
+const draw: SceneDef = {
+  id: "draw", icon: "✏️", tab: "⑤ 직접 그려 보기",
+  title: "내가 만든 곡선 vs 사이클로이드 — 그리고 컴퓨터가 다듬으면",
+  sub: "분홍 손잡이 다섯 개를 판 위에서 끌어 A 에서 B 로 가는 나만의 홈을 만든다. 놓는 순간 사이클로이드 · 직선과 경주한다. ‘자동으로 다듬기’를 누르면 컴퓨터가 손잡이를 조금씩 옮겨 시간이 줄어드는 쪽으로 곡선을 고치는데, 어디서 시작하든 사이클로이드에 다가간다.",
+  chain: ["손잡이로 곡선 만들기", "경주", "시간이 줄도록 조금씩 고침", "사이클로이드에 다가감"],
+  params: { k: 1.2, cyc: true, line: true, trail: true },
+  controls: [
+    { kind: "slider", key: "k", label: "수평 거리 / 수직 낙차 (W / H)", min: 0.6, max: 1.5, step: 0.05, fmt: v => v.toFixed(2), note: "바꾸면 손잡이가 처음 위치(직선에 가까운 곡선)로 돌아간다" },
+    { kind: "check", key: "cyc", label: "사이클로이드", color: "#ffc21a" },
+    { kind: "check", key: "line", label: "직선", color: "#3f8cff" },
+    { kind: "check", key: "trail", label: "다듬는 동안의 곡선 자국" },
+    { kind: "button", key: "opt", label: "✨ 자동으로 다듬기", note: "손잡이를 시간이 가장 빨리 줄어드는 방향으로 조금씩 옮긴다 (경사 하강법)" },
+    { kind: "button", key: "reset", label: "↺ 처음 곡선으로" },
+  ],
+  explain: `
+<h3>해 보기</h3>
+<ul><li>손잡이를 위로 끌어 A 보다 높게 만들면 공은 그 언덕을 넘지 못한다 — 속력은 A 에서 내려온 높이로만 정해지기 때문</li>
+<li>처음을 가파르게 만들면 빨리 빨라지지만, 너무 깊으면 길이 길어진다. 가장 좋은 균형이 사이클로이드다</li>
+<li>‘자동으로 다듬기’를 여러 번 눌러 보고, 손잡이를 엉뚱하게 옮긴 뒤에도 눌러 보자</li></ul>
+<h3>컴퓨터는 어떻게 다듬을까?</h3>
+<p>곡선을 잘게 나눈 꺾은선에서는 구간마다 가속도가 일정하므로 걸리는 시간을 바로 셀 수 있다:</p>
+<span class="eq">T = Σ 2Δs / (v₁ + v₂),  v = √(2 g′ y)</span>
+<p>손잡이 하나를 아주 조금 옮겨 T 가 얼마나 변하는지(기울기)를 열 개의 좌표 모두에 대해 재고, T 가 줄어드는 쪽으로 한 걸음 옮긴다 — <b>경사 하강법</b>. 더 줄일 수 없을 때 멈춘 곡선이 사이클로이드와 거의 겹친다. ② 의 T(ε) 그릇 바닥을 컴퓨터가 스스로 찾아가는 셈이다.</p>
+<h3>에너지</h3>
+<p>판을 따라 내려온 만큼 위치 에너지가 운동 에너지로 바뀐다. 아래 그래프에서 두 막대의 합은 어느 곡선이든 늘 같다. 그래서 같은 높이에서는 어느 곡선 위의 공이든 속력이 같고, 차이는 오직 <b>어디서 일찍 내려가느냐</b>에서 생긴다.</p>
+<p class="note">GitHub 의 다른 최단 시간 곡선 실험들(두 점을 찍어 곡선 그리기, 유전 알고리즘으로 곡선 찾기, 에너지 표시)에서 아이디어를 얻었다.</p>`,
+  build(p, g) {
+    const k = p.k as number, H = DH, W = k * H;
+    if (DR.k !== k || DR.pts.length !== NH) { DR.k = k; DR.pts = drawDefault(W, H); DR.hist = []; DR.trail = []; DR.iter = 0; }
+    const mine = P.makePath(drawCurve(W, H, DR.pts));
+    const lanes: LaneDef[] = [{ key: "mine", name: "내 곡선", color: "#ff4d9a", path: mine, tag: true }];
+    if (p.cyc) lanes.push({ key: "cyc", name: "사이클로이드", color: "#ffc21a", path: P.cycloid(W, H).path, tag: true });
+    if (p.line) lanes.push({ key: "line", name: "직선", color: "#3f8cff", path: P.line({ x: W, y: -H }), tag: true });
+    const cyc = P.cycloid(W, H), Tth = cyc.phiE * Math.sqrt(cyc.r / g);
+    const x0 = -0.3, x1 = W + 0.3, y0 = -H * 1.45, y1 = 0.35;
+    const high = mine.pts.some(q => q.y > 1e-6);
+    return {
+      lanes, tEnd: 0, bounds: { x0, x1, y0, y1 },
+      handles: {
+        pts: DR.pts, color: "#ff4d9a",
+        preview: pts => drawCurve(W, H, pts, 24),
+        commit: pts => { DR.pts = pts.map(q => ({ ...q })); DR.hist = []; DR.trail = []; DR.iter = 0; },
+        clamp: q => ({ x: Math.min(x1 - 0.05, Math.max(x0 + 0.05, q.x)), y: Math.min(y1 - 0.05, Math.max(y0 + 0.05, q.y)) }),
+      },
+      extras(kit) {
+        if (p.trail) DR.trail.forEach((pts, i) => kit.line(drawCurve(W, H, pts, 24), "#ff9ccc", { r: 0.0035, alpha: 0.25 + 0.4 * (i + 1) / DR.trail.length, z: 0.004 }));
+        const gate = kit.gate(-0.16, 0.16, -0.07, "#e8eef4");
+        const fin = kit.marker(W, -H, 0.1, "#ffffff");
+        return (t, r) => {
+          gate.lift(Math.min(1, t / 0.06));
+          let best = 0, col = "#ffffff";
+          for (const x of r) if (x.run.arrive !== null && t >= x.run.arrive) { const f = Math.exp(-(t - x.run.arrive) / 0.25); if (f > best) { best = f; col = x.lane.color; } }
+          fin.set(0.3 + 0.7 * best, best > 0.02 ? col : "#ffffff");
+        };
+      },
+      readouts(t, r) {
+        const me = r.find(x => x.lane.key === "mine");
+        const Tm = me?.run.arrive ?? null;
+        const rows: [string, string, string?][] = [["시각 t", `${f3(t)} s`], ["사이클로이드 이론 T", `${f3(Tth)} s`, "good"],
+          ["내 곡선", Tm === null ? (high ? "A 보다 높은 곳을 넘지 못함" : "도착 못 함") : t >= Tm ? `${f3(Tm)} s` : "달리는 중…", Tm === null ? "warn" : undefined],
+          ["사이클로이드보다", Tm === null ? "—" : `${((Tm / Tth - 1) * 100).toFixed(2)} % 느림`, Tm !== null && Tm / Tth - 1 < 0.005 ? "good" : undefined],
+          ["다듬은 횟수", DR.iter ? `${DR.iter} 번` : "아직 없음"]];
+        return rows;
+      },
+      graph(c, w, h, t, r) {
+        const hb = Math.round(h * 0.34), hm = Math.round(h * 0.3);
+        c.clearRect(0, 0, w, h);
+        timeBars(c, w, hb, t, r, true);
+        // 가운데: 다듬을 때 T 의 변화
+        c.save(); c.translate(0, hb);
+        const L = 44, R = w - 12, T = 16, Bm = hm - 16;
+        c.font = "11.5px system-ui, sans-serif"; c.textBaseline = "middle";
+        if (DR.hist.length > 1) {
+          const n = DR.hist.length - 1, vals = DR.hist.filter(Number.isFinite), tMax = Math.max(...vals, Tth * 1.01), tMin = Math.min(Tth, ...vals);
+          const X = (i: number) => L + (i / n) * (R - L), Y = (v: number) => Bm - ((v - tMin) / Math.max(1e-6, tMax - tMin)) * (Bm - T);
+          c.strokeStyle = "rgba(255,194,26,.8)"; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(L, Y(Tth)); c.lineTo(R, Y(Tth)); c.stroke(); c.setLineDash([]);
+          c.strokeStyle = "#ff4d9a"; c.lineWidth = 2.2; c.beginPath();
+          DR.hist.forEach((v, i) => { if (!Number.isFinite(v)) return; i ? c.lineTo(X(i), Y(v)) : c.moveTo(X(i), Y(v)); }); c.stroke(); c.lineWidth = 1;
+          c.fillStyle = "#ff9ccc"; c.textAlign = "left"; c.fillText("다듬을수록 줄어드는 시간 T", L, T - 6);
+          c.fillStyle = "#ffe17a"; c.textAlign = "right"; c.fillText("사이클로이드", R, Y(Tth) - 9);
+          c.fillStyle = "rgba(220,240,255,.7)"; c.textAlign = "center"; c.fillText("0", L, Bm + 9); c.fillText(`${DR.iter} 번`, R - 14, Bm + 9);
+        } else { c.fillStyle = "rgba(220,240,255,.6)"; c.textAlign = "left"; c.fillText("‘✨ 자동으로 다듬기’를 누르면 줄어드는 시간 T 가 그려진다", L, hm / 2); }
+        c.restore();
+        energyBars(c, w, hb + hm, h - hb - hm, t, r, g);
+      },
+      marks: [{ text: "A 출발", x: 0, y: 0.15, cls: "mark" }, { text: "B 결승", x: W + 0.05, y: -H - 0.2, cls: "mark" }],
+      graphH: 380,
+      note: "위: 도착 순위 · 가운데: 자동으로 다듬을 때 내 곡선의 시간(점선 = 사이클로이드) · 아래: 공마다 위치 에너지와 운동 에너지",
+    };
+  },
+  actions: {
+    reset(_p, _g, rebuild) { if (DR.busy) return; DR.k = -1; rebuild(true); },
+    opt(_p, g, rebuild) {
+      if (DR.busy) return;
+      const W = DR.k * DH, H = DH;
+      const f = (x: number[]) => P.timeOf(drawCurve(W, H, Array.from({ length: NH }, (_, i) => ({ x: x[2 * i], y: x[2 * i + 1] })), 24), g);
+      let x = DR.pts.flatMap(q => [q.x, Math.min(q.y, -0.03)]);
+      if (!Number.isFinite(f(x))) x = drawDefault(W, H).flatMap(q => [q.x, q.y]);
+      const hist = [f(x)], snaps: { it: number; x: number[] }[] = [];
+      const keep = new Set([1, 2, 3, 4, 6, 8, 11, 15, 20, 27, 36, 48, 64, 85, 110, 140, 180]);
+      let step = 0.05;
+      for (let it = 1; it <= 180; it++) {
+        const f0 = hist[hist.length - 1], gr = x.map((_, j) => { const e = 1e-4, a = x.slice(), b = x.slice(); a[j] += e; b[j] -= e; const fa = f(a), fb = f(b); return Number.isFinite(fa) && Number.isFinite(fb) ? (fa - fb) / (2 * e) : 0; });
+        const gn = Math.hypot(...gr) || 1;
+        let s = step * 2, xn = x, fn = f0;
+        for (let k = 0; k < 30; k++) { const c = x.map((v, j) => v - (s * gr[j]) / gn), fc = f(c); if (fc < f0) { xn = c; fn = fc; break; } s /= 2; }
+        step = s; x = xn; hist.push(fn);
+        if (keep.has(it)) snaps.push({ it, x: x.slice() });
+        if (step < 1e-7) { if (!snaps.length || snaps[snaps.length - 1].it !== it) snaps.push({ it, x: x.slice() }); break; }
+      }
+      DR.busy = true; DR.trail = [DR.pts.map(q => ({ ...q }))];
+      let k = 0;
+      const tick = () => {
+        const sn = snaps[k];
+        DR.pts = Array.from({ length: NH }, (_, i) => ({ x: sn.x[2 * i], y: sn.x[2 * i + 1] }));
+        DR.hist = hist.slice(0, sn.it + 1); DR.iter = sn.it;
+        rebuild(true);
+        k++;
+        if (k < snaps.length) { DR.trail.push(DR.pts.map(q => ({ ...q }))); if (DR.trail.length > 7) DR.trail.shift(); setTimeout(tick, 260); }
+        else DR.busy = false;
+      };
+      tick();
+    },
+  },
+};
+
+export const SCENES: SceneDef[] = [galileo, race, dip, tauto, draw];

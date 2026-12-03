@@ -141,3 +141,9 @@ table.mini th { color: var(--muted); font-weight: 600; }
 .check .sw-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 [hidden] { display: none !important; }
 @media (max-width: 900px) { .clock { font-size: 16px; } }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.acts .act { flex: 1; border: 1px solid rgba(255,77,154,.6); background: rgba(255,77,154,.18); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 700;
+  padding: 8px 12px; border-radius: 10px; cursor: pointer; transition: .2s; }
+.acts .act:hover { background: rgba(255,77,154,.34); }
+.acts .act[data-act="reset"] { border-color: rgba(255,255,255,.25); background: rgba(255,255,255,.08); font-weight: 500; }
+.act-note { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 4px; }
